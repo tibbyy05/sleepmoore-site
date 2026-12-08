@@ -55,7 +55,9 @@ function draw(host: HTMLElement, ctx: HomeCtx, r: Report, app: AppLoaded | null)
     { ico: 'users', label: 'Website visitors', value: `${esc(int(k.visitors))}`, sub: vs(k.visitors, kp.visitors), href: '#overview' },
     { ico: 'play-circle', label: 'Visits that played a sound', short: 'Played a sound', value: `${esc(int(played))}<span class="of"> of </span>${esc(int(visits))}`, sub: `<span class="kpi-pct">${esc(pct(k.play_rate))}</span>${vs(played, prevPlayed)}`, href: '#sounds' },
     { ico: 'link', label: 'App link taps', value: esc(int(k.goals)), sub: vs(k.goals, kp.goals), href: '#clicks' },
-    { ico: 'app-store-logo', label: 'TestFlight installs', value: at ? esc(int(at.installs)) : '—', sub: at ? vs(at.installs, apt?.installs) : '<span class="kpi-vs"><span>Not connected</span></span>', href: '#appstore' },
+    app?.data.sales_latest
+      ? { ico: 'app-store-logo', label: 'App Store downloads', short: 'Downloads', value: esc(int(at!.downloads)), sub: vs(at!.downloads, apt?.downloads), href: '#appstore' }
+      : { ico: 'app-store-logo', label: 'TestFlight installs', value: at ? esc(int(at.installs)) : '—', sub: at ? vs(at.installs, apt?.installs) : '<span class="kpi-vs"><span>Not connected</span></span>', href: '#appstore' },
   ];
 
   const sounds = [...r.worlds].sort((x, y) => y.plays - x.plays).slice(0, 3);

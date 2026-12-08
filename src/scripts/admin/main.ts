@@ -42,7 +42,7 @@ const VIEWS = ['home', 'overview', 'live', 'visits', 'pages', 'sources', 'audien
 type View = (typeof VIEWS)[number];
 const TITLES: Record<View, string> = {
   home: 'Home', overview: 'Overview', live: 'Live', visits: 'Visits', pages: 'Pages', sources: 'Sources', audience: 'Audience',
-  clicks: 'Clicks & goals', sounds: 'Sounds', performance: 'Speed', appstore: 'TestFlight', settings: 'Settings',
+  clicks: 'Clicks & goals', sounds: 'Sounds', performance: 'Speed', appstore: 'App Store', settings: 'Settings',
 };
 /** The sidebar group each section belongs to, shown above the page title. */
 const GROUP_OF: Partial<Record<View, string>> = {

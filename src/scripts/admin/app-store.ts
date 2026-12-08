@@ -1,10 +1,11 @@
-/* The App section of the admin page: TestFlight numbers from App Store Connect, stored by the
-   `asc-sync` edge function and read through public.admin_appstore. Shows the beta's review status
-   and public link, the path from a click on sleepmoore.app to an install, daily usage, builds,
-   testers (counts only) and tester feedback with its screenshots. */
+/* The App section of the admin page: App Store and TestFlight numbers from App Store Connect, stored
+   by the `asc-sync` edge function and read through public.admin_appstore. App Store first: daily
+   downloads, App Store button taps on sleepmoore.app, star ratings, customer reviews and countries.
+   Then TestFlight: the beta's review status and public link, the path from a click to an install,
+   daily usage, builds, testers (counts only) and tester feedback with its screenshots. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { lineChart, type Point } from './chart';
-import { ago, esc, fmtDate, fmtTime, icon, int, num, pct } from './format';
+import { ago, countryName, esc, fmtDate, fmtTime, icon, int, num, pct } from './format';
 
 type Row = Record<string, any> & { key: string };
 type Col = { id: string; label: string; get: (r: Row) => number | string | null; fmt?: (v: any, r: Row) => string; html?: (r: Row) => string };
@@ -41,21 +42,38 @@ type Feedback = {
   id: string; kind: 'screenshot' | 'crash'; created_at: string; build: string; comment: string; email: string; device: string; os: string;
   locale: string; connection: string; battery: number | null; uptime_ms: number | null; images: { path: string; w: number | null; h: number | null }[];
 };
-type Day = { day: string; views: number; joined: number; declined: number; installs: number; sessions: number; crashes: number; feedback: number; web_clicks: number; web_people: number };
+type Review = { id: string; created_at: string; rating: number; title: string; body: string; territory: string; reply: string; reply_state: string };
+type Ratings = { at: string; avg: number | null; count: number; by: Record<string, { avg: number; count: number }> };
+type Country = { territory: string; downloads: number; redownloads: number; updates: number };
+type Day = {
+  day: string; views: number; joined: number; declined: number; installs: number; sessions: number; crashes: number; feedback: number; web_clicks: number; web_people: number;
+  store_clicks: number; downloads: number; redownloads: number; app_updates: number; reviews: number;
+};
 type Data = {
-  state: { synced_at: string | null; ok: boolean | null; app: { name: string; bundle_id: string } | null; groups: Group[]; builds: Build[]; errors: { step: string; message: string }[] };
+  state: {
+    synced_at: string | null; ok: boolean | null; app: { name: string; bundle_id: string } | null; groups: Group[]; builds: Build[];
+    errors: { step: string; message: string }[]; ratings?: Ratings | null;
+  };
   series: Day[];
   totals: Record<keyof Omit<Day, 'day'>, number | null>;
   declines: { not_relevant: number | null; not_clear: number | null; not_interesting: number | null };
   build_totals: Record<string, { installs: number; sessions: number; crashes: number; feedback: number }>;
   feedback: Feedback[];
   feedback_total: number;
+  // App Store (absent before the reviews and sales migration).
+  countries?: Country[];
+  sales_latest?: string | null;
+  downloads_total?: number;
+  reviews?: Review[];
+  reviews_total?: number;
   runs: { started_at: string; finished_at: string | null; trigger: string; ok: boolean | null; calls: number; error: string }[];
   scheduled: boolean;
 };
 
 const APP_ID = '6837736590';
 const ASC = `https://appstoreconnect.apple.com/apps/${APP_ID}/testflight/ios`;
+const ASC_REVIEWS = `https://appstoreconnect.apple.com/apps/${APP_ID}/distribution/ratings/ios`;
+const STORE_PAGE = `https://apps.apple.com/app/id${APP_ID}`;
 
 /** Apple's beta states, in words, with a tone for the pill. */
 const STATE: Record<string, [string, 'good' | 'warn' | 'bad' | 'neutral', string]> = {
@@ -88,11 +106,23 @@ const METRICS: { id: MetricId; label: string; help: string; bad?: boolean }[] = 
   { id: 'feedback', label: 'Feedback', help: 'Screenshots and crash reports testers sent from the app.' },
 ];
 
+type StoreId = 'downloads' | 'store_clicks' | 'redownloads' | 'app_updates' | 'reviews';
+const STORE: { id: StoreId; label: string; help: string }[] = [
+  { id: 'downloads', label: 'Downloads', help: 'First-time downloads from the App Store, from Apple’s daily sales report.' },
+  { id: 'store_clicks', label: 'Website taps', help: 'Taps on the App Store button or QR link on sleepmoore.app, from the visitor analytics.' },
+  { id: 'redownloads', label: 'Redownloads', help: 'People downloading the app again on a phone it was deleted from, or a new phone.' },
+  { id: 'app_updates', label: 'Updates', help: 'Phones that installed a new version of the app.' },
+  { id: 'reviews', label: 'Reviews', help: 'Written App Store reviews. Star-only ratings are counted in Rating.' },
+];
+const STORE_NOTE = 'Apple publishes downloads once a day, the morning after (Pacific time).';
+
 // The period before has the same length and ends where this one starts; only its totals and series are used.
 type Loaded = { data: Data; prev: Data | null };
 export type AppLoaded = Loaded;
 let cache: { key: string; at: number; data: Loaded } | null = null;
 let metric: MetricId = 'joined';
+let storeMetric: StoreId = 'downloads';
+let storeChartOff: (() => void) | null = null;
 let syncing = false;
 // One click handler and one chart at a time, however often the section is redrawn.
 let bound: { host: HTMLElement; fn: (e: Event) => void } | null = null;
@@ -147,8 +177,10 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
   host.innerHTML = `
     ${neverSynced || notConfigured ? '' : summary(ctx, d, prev, latest, linkGroup, live)}
     ${neverSynced || notConfigured ? setupCard(ctx, notConfigured) : ''}
+    ${neverSynced || notConfigured || !d.reviews ? '' : storeHtml(ctx, d, prev)}
     ${!neverSynced && !notConfigured && st.errors.length ? `<div class="card app-alert"><div class="card-body">${icon('warning-circle')}<div><b>The last sync could not read everything.</b><ul>${st.errors.slice(0, 5).map((e) => `<li><span class="muted">${esc(e.step)}:</span> ${esc(e.message)}</li>`).join('')}</ul></div></div></div>` : ''}
 
+    <h2 class="app-part">${icon('package')}TestFlight <span class="faint">test versions</span></h2>
     <div class="grid g3 app-top">
       ${ctx.card('Beta status', latest ? `
         <div class="app-status">
@@ -186,6 +218,7 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
     <div class="section-gap">${ctx.card('Tester feedback', feedbackHtml(d.feedback, ctx), { sub: d.feedback_total ? `${int(d.feedback_total)} in total` : '', end: `<a class="btn btn-sm btn-ghost app-asc" href="${ASC}" target="_blank" rel="noopener">${icon('arrow-up-right')}App Store Connect</a>` })}</div>`;
 
   drawChart(host, d, prev);
+  if (host.querySelector('#store-chart')) drawStoreChart(host, d, prev);
 
   // Screenshots: short-lived signed links from the private bucket.
   const paths = d.feedback.flatMap((f) => f.images.map((i) => i.path)).slice(0, 120);
@@ -215,6 +248,14 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
       drawChart(host, d, prev);
       return;
     }
+    const sm = t.closest<HTMLElement>('[data-store-metric]');
+    if (sm) {
+      storeMetric = sm.dataset.storeMetric as StoreId;
+      host.querySelectorAll('[data-store-metric]').forEach((b) => b.setAttribute('aria-pressed', String(b === sm)));
+      host.querySelector('#store-help')!.textContent = `${STORE.find((x) => x.id === storeMetric)!.help} ${storeMetric === 'store_clicks' || storeMetric === 'reviews' ? '' : STORE_NOTE}`;
+      drawStoreChart(host, d, prev);
+      return;
+    }
     const copy = t.closest<HTMLElement>('[data-app-copy]');
     if (copy) {
       try { await navigator.clipboard.writeText(copy.dataset.appCopy!); ctx.toast('Link copied'); } catch { ctx.toast('Could not copy the link', true); }
@@ -228,8 +269,93 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
     host.removeEventListener('click', fn);
     if (bound?.fn === fn) bound = null;
     chartOff?.(); chartOff = null;
+    storeChartOff?.(); storeChartOff = null;
   });
 }
+
+const toPoints = (series: Day[], key: keyof Day, cut: boolean): Point[] => {
+  const now = new Date();
+  return series.map((s) => { const [y, m, dd] = s.day.split('-').map(Number); const t = new Date(y, m - 1, dd); return { t, v: cut && t > now ? null : Number(s[key] ?? 0) }; });
+};
+
+function drawStoreChart(host: HTMLElement, d: Data, prev: Data | null) {
+  storeChartOff?.();
+  const chart = host.querySelector<HTMLElement>('#store-chart')!;
+  chart.innerHTML = '';
+  const label = STORE.find((m) => m.id === storeMetric)!.label;
+  storeChartOff = lineChart(chart, { cur: toPoints(d.series, storeMetric, true), prev: prev ? toPoints(prev.series, storeMetric, false) : null, bucket: 'day', fmt: num, label });
+  if (!d.series.some((s) => (s[storeMetric] ?? 0) > 0)) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">No ${esc(label.toLowerCase())} in this period</div>`);
+}
+
+/** Stars as icons: filled up to the rating, rounded to the nearest half star shown as filled. */
+const stars = (n: number) => `<span class="stars" role="img" aria-label="${esc(String(n))} out of 5 stars">${[1, 2, 3, 4, 5].map((i) => icon(i <= Math.round(n) ? 'star-fill' : 'star')).join('')}</span>`;
+
+function storeHtml(ctx: AppCtx, d: Data, prev: Data | null) {
+  const t = d.totals, pt = prev?.totals;
+  const r = d.state.ratings;
+  const reviews = d.reviews ?? [];
+  const latest = d.sales_latest ? fmtDate(new Date(`${d.sales_latest}T12:00:00`)) : null;
+  const salesErr = d.state.errors.find((e) => e.step === 'sales');
+  return `
+    <h2 class="app-part">${icon('app-store-logo')}App Store <a class="faint" href="${STORE_PAGE}" target="_blank" rel="noopener">open the store page${icon('arrow-up-right')}</a></h2>
+    <div class="card">
+      <div class="kpis app-kpis store-kpis">${STORE.map((m) => `
+        <button class="kpi" type="button" aria-pressed="${m.id === storeMetric}" data-store-metric="${m.id}" title="${esc(m.help)}">
+          <span class="kpi-label">${esc(m.label)}</span>
+          <span class="kpi-value num">${esc(num(t[m.id] ?? 0))}</span>
+          <span class="kpi-prev">${pt ? `${ctx.delta(t[m.id], pt[m.id])} <span class="faint">vs ${esc(num(pt[m.id] ?? 0))}</span>` : esc(ctx.period().label)}</span>
+        </button>`).join('')}
+        <div class="kpi kpi-static" title="Average star rating across ${esc(int(Object.keys(r?.by ?? {}).length))} App Store countries, including ratings without a written review.">
+          <span class="kpi-label">Rating</span>
+          <span class="kpi-value num">${r?.avg != null ? esc(r.avg.toFixed(1)) : '—'}</span>
+          <span class="kpi-prev">${r?.count ? `${stars(r.avg ?? 0)} <span class="faint">${esc(int(r.count))} ${r.count === 1 ? 'rating' : 'ratings'}</span>` : 'No ratings yet'}</span>
+        </div>
+      </div>
+      ${prev ? `<div class="chart-top"><div class="legend"><span><i></i>${esc(ctx.period().label)}</span><span><i class="prev"></i>Previous period</span></div></div>` : ''}
+      <div class="chart-wrap"><div class="chart" id="store-chart"></div></div>
+      <p class="note" style="padding:0 18px 14px;margin:0">${icon('info')} <span id="store-help">${esc(STORE.find((m) => m.id === storeMetric)!.help)} ${storeMetric === 'store_clicks' || storeMetric === 'reviews' ? '' : esc(STORE_NOTE)}</span>${latest ? ` <span class="faint">Latest day in: ${esc(latest)}. ${esc(int(d.downloads_total ?? 0))} downloads since launch.</span>` : ''}</p>
+      ${salesErr ? `<p class="note app-err" style="padding:0 18px 14px;margin:0">${icon('warning')} Downloads could not be read: ${esc(salesErr.message)}</p>` : ''}
+    </div>
+    <div class="grid g2 section-gap store-pair">
+      ${ctx.card('Reviews', reviewsHtml(reviews, ctx), { sub: d.reviews_total ? `${int(d.reviews_total)} in total` : '', end: `<a class="btn btn-sm btn-ghost app-asc" href="${ASC_REVIEWS}" target="_blank" rel="noopener">${icon('arrow-up-right')}Reply in App Store Connect</a>` })}
+      ${ctx.card('Countries', countriesHtml(d.countries ?? [], ctx), { sub: ctx.period().label })}
+    </div>`;
+}
+
+function reviewsHtml(list: Review[], ctx: AppCtx) {
+  if (!list.length) return ctx.emptyBox('No written reviews yet. They appear here within three hours of being posted.', 'chat-circle-text');
+  return `<div class="app-feedback store-reviews">${list.slice(0, 20).map((r) => {
+    const when = new Date(r.created_at);
+    const replied = r.reply ? `<span class="pill ${r.reply_state === 'PUBLISHED' ? 'good' : 'neutral'}">${icon('check')}${r.reply_state === 'PUBLISHED' ? 'Replied' : 'Reply pending'}</span>` : '';
+    return `<article class="app-fb store-review${r.rating <= 2 ? ' low' : ''}">
+      <div class="app-fb-main">
+        <div class="app-fb-top">${stars(r.rating)}<b>${esc(r.title || 'No title')}</b>${replied}</div>
+        ${r.body ? `<p>${esc(r.body)}</p>` : ''}
+        ${r.reply ? `<p class="store-reply"><span class="faint">Your reply:</span> ${esc(r.reply)}</p>` : ''}
+        <div class="faint app-fb-meta" title="${esc(fmtDate(when) + ' ' + fmtTime(when))}">${esc([countryName(r.territory.length === 3 ? alpha2(r.territory) : r.territory), ago(r.created_at)].filter(Boolean).join(' · '))}</div>
+      </div>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+function countriesHtml(list: Country[], ctx: AppCtx) {
+  if (!list.length) return ctx.emptyBox('No downloads in this period yet.', 'globe');
+  const top = Math.max(...list.map((c) => c.downloads), 1);
+  return `<div class="funnel store-countries">${list.slice(0, 12).map((c) => `
+    <div class="fstep">
+      <div class="fstep-top"><b>${esc(countryName(c.territory))}</b><span class="v">${int(c.downloads)}</span></div>
+      <div class="fbar"><i style="width:${((Math.max(0, c.downloads) / top) * 100).toFixed(1)}%"></i></div>
+      ${c.redownloads || c.updates ? `<div class="fdrop">${[c.redownloads && `${int(c.redownloads)} redownload${c.redownloads === 1 ? '' : 's'}`, c.updates && `${int(c.updates)} update${c.updates === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>` : ''}
+    </div>`).join('')}</div>`;
+}
+
+/** Apple's review territories are three-letter codes (USA, GBR); the country names helper wants two. */
+const A3: Record<string, string> = {
+  USA: 'US', GBR: 'GB', CAN: 'CA', AUS: 'AU', IRL: 'IE', NZL: 'NZ', DEU: 'DE', FRA: 'FR', ESP: 'ES', ITA: 'IT', NLD: 'NL', SWE: 'SE', NOR: 'NO',
+  DNK: 'DK', FIN: 'FI', CHE: 'CH', AUT: 'AT', BEL: 'BE', PRT: 'PT', POL: 'PL', IND: 'IN', BRA: 'BR', MEX: 'MX', JPN: 'JP', KOR: 'KR', SGP: 'SG',
+  ZAF: 'ZA', PHL: 'PH', MYS: 'MY', ARE: 'AE', SAU: 'SA', TUR: 'TR', ISR: 'IL', HKG: 'HK', TWN: 'TW', ARG: 'AR', CHL: 'CL', COL: 'CO',
+};
+const alpha2 = (a3: string) => A3[a3] ?? a3;
 
 function drawChart(host: HTMLElement, d: Data, prev: Data | null) {
   chartOff?.();
@@ -263,7 +389,17 @@ export type Alert = { title: string; detail: string; action: string; href: strin
 function alertsFor(d: Data, prev: Data | null, latest: Build | undefined, link: Group | undefined, live: boolean): Alert[] {
   const t = d.totals, pt = prev?.totals;
   const alerts: Alert[] = [];
-  // A tester's own crash report comes first: it says what they were doing.
+  // A new App Store review (lowest rating first) comes first: it is public and worth a reply.
+  const fresh = (d.reviews ?? []).filter((r) => !r.reply && Date.now() - new Date(r.created_at).getTime() < 7 * 86400000)
+    .sort((a, b) => a.rating - b.rating || b.created_at.localeCompare(a.created_at));
+  if (fresh[0]) {
+    const r = fresh[0];
+    alerts.push({
+      title: `New ${r.rating}-star App Store review${fresh.length > 1 ? ` (${fresh.length} new this week)` : ''}`,
+      detail: `“${esc((r.title || r.body).slice(0, 90))}${(r.title || r.body).length > 90 ? '…' : ''}”`, action: 'Read review', href: '#appstore',
+    });
+  }
+  // A tester's own crash report comes next: it says what they were doing.
   const crash = d.feedback.find((f) => f.kind === 'crash' && Date.now() - new Date(f.created_at).getTime() < 7 * 86400000);
   if (crash) alerts.push({ title: `Tester reported a crash${crash.build ? ` on build ${esc(crash.build)}` : ''}`, detail: crash.comment ? `“${esc(crash.comment.slice(0, 90))}${crash.comment.length > 90 ? '…' : ''}”` : esc([crash.device, crash.os && `iOS ${crash.os}`].filter(Boolean).join(' · ') || 'No comment'), action: 'Review report', href: '#appstore' });
   if ((t.crashes ?? 0) > 0 && (!pt || (t.crashes ?? 0) > (pt.crashes ?? 0))) alerts.push({ title: `${int(t.crashes)} app crash${t.crashes === 1 ? '' : 'es'} this period`, detail: pt ? `Up from ${int(pt.crashes ?? 0)} the period before` : 'Recorded by TestFlight', action: 'See crashes', href: ASC, external: true });
@@ -281,6 +417,18 @@ function summary(ctx: AppCtx, d: Data, prev: Data | null, latest: Build | undefi
   const dl = (id: MetricId, bad = false) => (pt ? ' ' + ctx.delta(t[id], pt[id], bad) : '');
   const plural = (n: number | null | undefined, one: string, many: string) => `<b class="num">${esc(int(n ?? 0))}</b> ${(n ?? 0) === 1 ? one : many}`;
   const alerts = alertsFor(d, prev, latest, link, live).map((a) => a.title);
+  if (d.reviews && d.sales_latest) {
+    return ctx.brief({
+      ...ctx.trendTitle('Downloads', t.downloads, pt ? pt.downloads : null),
+      facts: [
+        `${plural(t.downloads, 'download', 'downloads')}${pt ? ' ' + ctx.delta(t.downloads, pt.downloads) : ''}`,
+        `${plural(t.store_clicks, 'website tap', 'website taps')}`,
+        `${plural(t.reviews, 'review', 'reviews')}`,
+        `${plural(t.crashes, 'test crash', 'test crashes')}${dl('crashes', true)}`,
+      ],
+      alerts,
+    });
+  }
   return ctx.brief({
     ...ctx.trendTitle('Installs', t.installs, pt ? pt.installs : null),
     facts: [
@@ -304,7 +452,7 @@ async function syncNow(host: HTMLElement, ctx: AppCtx) {
       const status = (error as { context?: Response }).context?.status;
       ctx.toast(status === 429 ? 'Synced less than a minute ago. Try again shortly.' : status === 403 ? 'This account cannot sync.' : 'Sync failed. See the Sync card.', true);
     } else if (data?.configured === false) ctx.toast('Connect App Store Connect first (see the steps above)', true);
-    else if (data?.ok) ctx.toast(`Synced: ${int(data.points)} daily numbers, ${int(data.feedback)} feedback items`);
+    else if (data?.ok) ctx.toast(`Synced: ${int(data.reviews ?? 0)} reviews, ${int(data.sales_days ?? 0)} new sales days, ${int(data.feedback)} feedback items`);
     else ctx.toast('Synced with some gaps. See the note at the top.', true);
   } catch { ctx.toast('Sync failed. Check your connection.', true); }
   syncing = false;

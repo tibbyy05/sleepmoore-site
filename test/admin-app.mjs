@@ -1,6 +1,6 @@
 // Visual and behaviour check for the admin App section without touching the real database: a fake
-// signed-in session, and every Supabase call answered from fixtures (a beta that is live, 30 days of
-// numbers, builds, testers, feedback with a screenshot). Renders desktop and phone, fails on console
+// signed-in session, and every Supabase call answered from fixtures (App Store downloads, reviews and
+// ratings; a beta that is live, 30 days of numbers, builds, testers, feedback with a screenshot). Renders desktop and phone, fails on console
 // errors or overflow, then presses Sync now. Needs a server on dist/: SITE_URL=http://localhost:8080
 // node test/admin-app.mjs [outDir]
 import puppeteer from 'puppeteer-core';
@@ -16,12 +16,14 @@ const shot = readFileSync(new URL('../public/press/sleep-moore-01-cabin-440.webp
 const day = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
 const series = Array.from({ length: 30 }, (_, i) => {
   const n = 29 - i, k = Math.max(0, 12 - Math.abs(n - 8));
-  return { day: day(n), views: k * 6, joined: k * 3, declined: k, installs: k * 3 + (n < 3 ? 4 : 0), sessions: k * 9, crashes: n === 5 ? 2 : 0, feedback: n % 7 === 0 ? 1 : 0, web_clicks: k * 4, web_people: k * 3 };
+  return { day: day(n), views: k * 6, joined: k * 3, declined: k, installs: k * 3 + (n < 3 ? 4 : 0), sessions: k * 9, crashes: n === 5 ? 2 : 0, feedback: n % 7 === 0 ? 1 : 0, web_clicks: k * 4, web_people: k * 3,
+    store_clicks: k * 5, downloads: k * 7 + (n < 14 ? 3 : 0), redownloads: k, app_updates: n === 10 ? 20 : 0, reviews: n === 1 || n === 12 ? 1 : 0 };
 });
 const sum = (k) => series.reduce((a, s) => a + s[k], 0);
 const fixture = {
   state: {
     synced_at: new Date(Date.now() - 42 * 60000).toISOString(), ok: true, errors: [],
+    ratings: { at: new Date().toISOString(), avg: 4.7, count: 23, by: { us: { avg: 4.8, count: 18 }, gb: { avg: 4.4, count: 5 } } },
     app: { id: '6837736590', name: 'Sleep Moore', bundle_id: 'app.sleepmoore', sku: 'sleepmoore' },
     groups: [
       { id: 'g1', name: 'Friends', internal: false, link_enabled: true, link: 'https://testflight.apple.com/join/cuHuf5fK', link_limit: 10000, feedback_enabled: true,
@@ -36,7 +38,8 @@ const fixture = {
     ],
   },
   series,
-  totals: Object.fromEntries(['views', 'joined', 'declined', 'installs', 'sessions', 'crashes', 'feedback', 'web_clicks', 'web_people'].map((k) => [k, sum(k)])),
+  totals: Object.fromEntries(['views', 'joined', 'declined', 'installs', 'sessions', 'crashes', 'feedback', 'web_clicks', 'web_people',
+    'store_clicks', 'downloads', 'redownloads', 'app_updates', 'reviews'].map((k) => [k, sum(k)])),
   declines: { not_relevant: 0.2, not_clear: 0.3, not_interesting: 0.5 },
   build_totals: { b3: { installs: 40, sessions: 210, crashes: 0, feedback: 1 }, b2: { installs: 88, sessions: 540, crashes: 2, feedback: 3 } },
   feedback: [
@@ -44,6 +47,18 @@ const fixture = {
     { id: 'f2', kind: 'crash', created_at: new Date(Date.now() - 2 * 86400000).toISOString(), build: '1.0 (2)', comment: 'It closed when I locked the phone.', email: '', device: 'iPhone 13', os: '17.6', locale: 'en_GB', connection: 'MOBILE_DATA', battery: 21, uptime_ms: 3000, images: [] },
   ],
   feedback_total: 4,
+  countries: [
+    { territory: 'US', downloads: 310, redownloads: 12, updates: 15 },
+    { territory: 'GB', downloads: 64, redownloads: 3, updates: 4 },
+    { territory: 'CA', downloads: 22, redownloads: 0, updates: 1 },
+  ],
+  sales_latest: day(1),
+  downloads_total: 512,
+  reviews: [
+    { id: 'r1', created_at: new Date(Date.now() - 20 * 3600000).toISOString(), rating: 2, title: 'Timer stops the rain too early', body: 'Lovely sounds but the sleep timer cut out after ten minutes even though I set an hour.', territory: 'USA', reply: '', reply_state: '' },
+    { id: 'r2', created_at: new Date(Date.now() - 12 * 86400000).toISOString(), rating: 5, title: 'Finally sleeping through', body: 'The Rainy Cabin with the fire turned down is perfect. No ads, no account, just works.', territory: 'GBR', reply: 'Thank you, sleep well!', reply_state: 'PUBLISHED' },
+  ],
+  reviews_total: 2,
   runs: [
     { started_at: new Date(Date.now() - 42 * 60000).toISOString(), finished_at: new Date().toISOString(), trigger: 'schedule', ok: true, calls: 14, error: '' },
     { started_at: new Date(Date.now() - 222 * 60000).toISOString(), finished_at: new Date().toISOString(), trigger: 'manual', ok: true, calls: 14, error: '' },
@@ -52,7 +67,7 @@ const fixture = {
 };
 
 // The period before: fewer installs and testers, no crashes, so the arrows and summary have something to say.
-const before = { ...fixture, series: series.map((s) => ({ ...s, installs: Math.round(s.installs * 0.7), joined: Math.round(s.joined * 0.8), crashes: 0 })) };
+const before = { ...fixture, series: series.map((s) => ({ ...s, installs: Math.round(s.installs * 0.7), joined: Math.round(s.joined * 0.8), crashes: 0, downloads: Math.round(s.downloads * 0.5) })) };
 before.totals = Object.fromEntries(Object.keys(fixture.totals).map((k) => [k, before.series.reduce((a, s) => a + s[k], 0)]));
 
 const session = {
@@ -98,12 +113,16 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
       status: v?.textContent?.includes('Live for testers'),
       link: !!v?.querySelector('[data-app-copy]'),
       builds: v?.querySelectorAll('table[data-table="app-builds"] tbody tr').length,
-      feedback: v?.querySelectorAll('.app-fb').length,
+      feedback: v?.querySelectorAll('.app-fb:not(.store-review)').length,
+      reviews: v?.querySelectorAll('.store-review').length,
+      storeChart: !!v?.querySelector('#store-chart svg'),
+      rating: v?.querySelector('.store-kpis .kpi-static .kpi-value')?.textContent?.trim(),
       shot: (v?.querySelector('.app-shots img')?.naturalWidth ?? 0) > 0,
       chart: !!v?.querySelector('#app-chart svg'),
       brief: v?.querySelector('.brief-title')?.textContent ?? '',
       alerts: v?.querySelectorAll('.brief-alerts .pill').length ?? 0,
-      deltas: v?.querySelectorAll('.app-kpis .delta').length ?? 0,
+      deltas: v?.querySelectorAll('.app-kpis:not(.store-kpis) .delta').length ?? 0,
+      storeDeltas: v?.querySelectorAll('.store-kpis .delta').length ?? 0,
       buildCard: getComputedStyle(v?.querySelector('table[data-table="app-builds"] tbody tr') ?? document.body).display,
     };
   });
@@ -114,13 +133,19 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
   if (checks.feedback !== 2) problems.push(`${size.name}: expected 2 feedback items, got ${checks.feedback}`);
   if (!checks.shot) problems.push(`${size.name}: screenshot not loaded from storage`);
   if (!checks.chart) problems.push(`${size.name}: chart missing`);
-  if (!/^Installs up \d+% on the week before$/.test(checks.brief)) problems.push(`${size.name}: summary headline was "${checks.brief}"`);
-  if (checks.alerts !== 2) problems.push(`${size.name}: expected 2 summary alerts (the tester's crash report and the crash count), got ${checks.alerts}`);
+  if (checks.reviews !== 2) problems.push(`${size.name}: expected 2 reviews, got ${checks.reviews}`);
+  if (!checks.storeChart) problems.push(`${size.name}: App Store chart missing`);
+  if (checks.rating !== '4.7') problems.push(`${size.name}: rating was "${checks.rating}"`);
+  if (checks.storeDeltas !== 5) problems.push(`${size.name}: expected 5 arrows on the App Store numbers, got ${checks.storeDeltas}`);
+  if (!/^Downloads up \d+% on the week before$/.test(checks.brief)) problems.push(`${size.name}: summary headline was "${checks.brief}"`);
+  if (checks.alerts !== 3) problems.push(`${size.name}: expected 3 summary alerts (the new review, the tester's crash report and the crash count), got ${checks.alerts}`);
   if (checks.deltas !== 8) problems.push(`${size.name}: expected 8 up/down arrows on the numbers, got ${checks.deltas}`);
   if (size.name === 'phone' && checks.buildCard !== 'grid') problems.push(`phone: builds should show as cards, row display is ${checks.buildCard}`);
   // Switching the chart metric must not add duplicate handlers or break the chart.
   await page.click('[data-app-metric="installs"]');
   await page.click('[data-app-metric="web_clicks"]');
+  await page.click('[data-store-metric="store_clicks"]');
+  if (!(await page.$eval('[data-store-metric="store_clicks"]', (b) => b.getAttribute('aria-pressed') === 'true'))) problems.push(`${size.name}: App Store metric switch failed`);
   if (!(await page.$eval('[data-app-metric="web_clicks"]', (b) => b.getAttribute('aria-pressed') === 'true'))) problems.push(`${size.name}: metric switch failed`);
   await page.screenshot({ path: join(out, `admin-app-${size.name}.png`), fullPage: true });
   if (size.name === 'desktop') {
@@ -155,4 +180,4 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
 }
 await browser.close();
 if (problems.length) { console.error(problems.join('\n')); process.exit(1); }
-console.log('admin App section: desktop and phone rendered from fixtures, metric switch and Sync now work');
+console.log('admin App section: App Store and TestFlight rendered from fixtures on desktop and phone, metric switches and Sync now work');

@@ -1,4 +1,4 @@
-// Reads TestFlight data from the App Store Connect API and stores it for the admin dashboard
+// Reads TestFlight and App Store data from App Store Connect and stores it for the admin dashboard
 // (public.appstore_save). Runs every three hours from pg_cron, and on demand when an admin presses
 // "Sync now". Deploy with verify_jwt off: this function checks callers itself (the cron secret from
 // Vault, or a signed-in admin).
@@ -10,6 +10,13 @@
 //   ASC_ISSUER_ID    the issuer ID shown on the same page
 //   ASC_PRIVATE_KEY  the contents of the downloaded AuthKey_<id>.p8 file
 //   ASC_APP_ID       optional; Sleep Moore's Apple ID, 6837736590 by default
+//   ASC_VENDOR_NUMBER optional; the vendor number on Payments and Financial Reports (95206634 by default)
+//   ASC_SALES_KEY_ID / ASC_SALES_PRIVATE_KEY  optional; a second key with the Sales or Finance role, used
+//                    only for the daily sales reports when the main key's role cannot read them
+//
+// App Store side: customer reviews (no reviewer names stored), daily Sales Summary reports (downloads,
+// redownloads, updates per country; each day fetched once, Apple publishes it the next morning Pacific
+// time) and star ratings per storefront from the public iTunes lookup.
 //
 // Testers are counted, never stored by name or email. Feedback screenshots are copied into the private
 // `appstore-feedback` bucket because Apple's image links expire.
@@ -23,6 +30,10 @@ const API = 'https://api.appstoreconnect.apple.com';
 const APP_ID = Deno.env.get('ASC_APP_ID') || '6837736590';
 const ORIGIN = /^https:\/\/(www\.)?sleepmoore\.app$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const BUCKET = 'appstore-feedback';
+const VENDOR = Deno.env.get('ASC_VENDOR_NUMBER') || '95206634';
+// Sales reports start from the App Store launch; storefronts checked for star ratings.
+const SALES_FROM = '2026-11-24';
+const STOREFRONTS = ['us', 'gb', 'ca', 'au', 'ie', 'nz', 'de', 'fr', 'es', 'it', 'nl', 'se', 'in', 'br', 'mx', 'jp'];
 
 type Json = Record<string, any>;
 type Point = { kind: 'link' | 'build' | 'app'; entity: string; day: string; v: Json };
@@ -43,21 +54,27 @@ const reply = (req: Request, status: number, body: Json) =>
 // ---------- App Store Connect auth: an ES256 JWT, valid for 20 minutes ----------
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64urlText = (s: string) => b64url(new TextEncoder().encode(s));
-let cached: { token: string; exp: number } | null = null;
+const cached = new Map<string, { token: string; exp: number }>();
+type KeyName = 'main' | 'sales';
+const hasSalesKey = () => !!(Deno.env.get('ASC_SALES_KEY_ID') && Deno.env.get('ASC_SALES_PRIVATE_KEY'));
 
-async function appleToken() {
+async function appleToken(which: KeyName = 'main') {
+  if (which === 'sales' && !hasSalesKey()) which = 'main';
   const now = Math.floor(Date.now() / 1000);
-  if (cached && cached.exp - 60 > now) return cached.token;
-  const keyId = Deno.env.get('ASC_KEY_ID')!, issuer = Deno.env.get('ASC_ISSUER_ID')!;
-  const pem = (Deno.env.get('ASC_PRIVATE_KEY') ?? '').replace(/\\n/g, '\n');
+  const hit = cached.get(which);
+  if (hit && hit.exp - 60 > now) return hit.token;
+  const prefix = which === 'sales' ? 'ASC_SALES_' : 'ASC_';
+  const keyId = Deno.env.get(prefix + 'KEY_ID')!, issuer = Deno.env.get('ASC_ISSUER_ID')!;
+  const pem = (Deno.env.get(prefix + 'PRIVATE_KEY') ?? '').replace(/\\n/g, '\n');
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
   const exp = now + 19 * 60;
   const unsigned = `${b64urlText(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' }))}.${b64urlText(JSON.stringify({ iss: issuer, iat: now, exp, aud: 'appstoreconnect-v1' }))}`;
   // WebCrypto returns the raw r||s signature, which is exactly what JWS ES256 expects.
   const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(unsigned)));
-  cached = { token: `${unsigned}.${b64url(sig)}`, exp };
-  return cached.token;
+  const token = `${unsigned}.${b64url(sig)}`;
+  cached.set(which, { token, exp });
+  return token;
 }
 
 let calls = 0;
@@ -67,11 +84,15 @@ class AppleError extends Error {
 
 /** GET from Apple with a timeout, retrying rate limits and server errors with backoff. */
 async function apple(pathOrUrl: string): Promise<Json> {
+  return (await appleRes(pathOrUrl)).json();
+}
+
+async function appleRes(pathOrUrl: string, which: KeyName = 'main'): Promise<Response> {
   const url = pathOrUrl.startsWith('http') ? pathOrUrl : API + pathOrUrl;
   for (let attempt = 0; ; attempt++) {
     calls++;
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${await appleToken()}` }, signal: AbortSignal.timeout(20000) });
-    if (res.ok) return res.json();
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${await appleToken(which)}` }, signal: AbortSignal.timeout(20000) });
+    if (res.ok) return res;
     const retryable = res.status === 429 || res.status >= 500;
     if (retryable && attempt < 2) {
       const wait = Number(res.headers.get('retry-after')) * 1000 || 1500 * 2 ** attempt;
@@ -102,7 +123,7 @@ const metricPoints = (kind: Point['kind'], entity: string, res: Json): Point[] =
   (res.data ?? []).flatMap((group: Json) => (group.dataPoints ?? []).map((p: Json) => ({ kind, entity, day: day(p.start), v: p.values ?? {} })));
 
 // ---------- One sync ----------
-async function sync(known: Set<string>) {
+async function sync(known: Set<string>, salesDays: string[]) {
   const errors: { step: string; message: string }[] = [];
   const step = async <T>(name: string, fn: () => Promise<T>): Promise<T | null> => {
     try { return await fn(); } catch (e) {
@@ -219,8 +240,83 @@ async function sync(known: Set<string>) {
     feedback.push(...data.map((s) => common(s, 'crash')));
   });
 
+  // ---------- App Store ----------
+  const reviews = (await step('reviews', async () => {
+    const { data, included } = await all(`/v1/apps/${APP_ID}/customerReviews?sort=-createdDate&limit=200&include=response`
+      + '&fields[customerReviews]=rating,title,body,createdDate,territory,response&fields[customerReviewResponses]=responseBody,state', 5);
+    const replies = new Map<string, Json>(included.filter((x) => x.type === 'customerReviewResponses').map((x) => [x.id, x.attributes ?? {}]));
+    return data.map((r) => {
+      const a = r.attributes, reply = replies.get(r.relationships?.response?.data?.id) ?? {};
+      return {
+        id: r.id, created_at: a.createdDate, rating: a.rating, title: a.title ?? '', body: a.body ?? '', territory: a.territory ?? '',
+        reply: reply.responseBody ?? '', reply_state: reply.state ?? '',
+      };
+    });
+  })) ?? undefined;
+
+  const ratings = (await step('ratings', async () => {
+    const by: Json = {};
+    await Promise.all(STOREFRONTS.map(async (c) => {
+      const res = await fetch(`https://itunes.apple.com/lookup?id=${APP_ID}&country=${c}`, { signal: AbortSignal.timeout(10000) });
+      if (!res.ok) return;
+      const r = (await res.json()).results?.[0];
+      if (r?.userRatingCount) by[c] = { avg: r.averageUserRating, count: r.userRatingCount };
+    }));
+    const list = Object.values(by) as { avg: number; count: number }[];
+    const count = list.reduce((a, v) => a + v.count, 0);
+    const avg = count ? list.reduce((a, v) => a + v.avg * v.count, 0) / count : null;
+    return { at: new Date().toISOString(), avg: avg == null ? null : Math.round(avg * 100) / 100, count, by };
+  })) ?? undefined;
+
+  // One Sales Summary report per day not stored yet, newest first. A missing report (404) means no
+  // sales that day once it is two days old; a newer one may simply not be published yet.
+  const sales: Json[] = [];
+  await step('sales', async () => {
+    const have = new Set(salesDays);
+    const todo: string[] = [];
+    for (let t = Date.now() - 86400000; todo.length < 21; t -= 86400000) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (d < SALES_FROM) break;
+      if (!have.has(d)) todo.push(d);
+    }
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+    for (const d of todo) {
+      let res: Response;
+      try {
+        res = await appleRes(`/v1/salesReports?filter[frequency]=DAILY&filter[reportType]=SALES&filter[reportSubType]=SUMMARY`
+          + `&filter[version]=1_1&filter[vendorNumber]=${VENDOR}&filter[reportDate]=${d}`, 'sales');
+      } catch (e) {
+        if (e instanceof AppleError && e.status === 404) {
+          if (d <= twoDaysAgo) sales.push({ day: d, territory: '' });
+          continue;
+        }
+        if (e instanceof AppleError && e.status === 403) {
+          throw new Error('The API key cannot read sales reports. Give it the Sales or Finance role, or add a second key with one of them.');
+        }
+        throw e;
+      }
+      const text = await new Response(res.body!.pipeThrough(new DecompressionStream('gzip'))).text();
+      const [head, ...lines] = text.trim().split('\n');
+      const col: Record<string, number> = Object.fromEntries(head.split('\t').map((h, i) => [h.trim(), i]));
+      const per = new Map<string, Json>();
+      for (const line of lines) {
+        const f = line.split('\t');
+        if (f[col['Apple Identifier']]?.trim() !== APP_ID) continue;
+        const type = f[col['Product Type Identifier']]?.trim() ?? '';
+        const units = Number(f[col['Units']]) || 0;
+        const cc = f[col['Country Code']]?.trim() || '??';
+        const row = per.get(cc) ?? { day: d, territory: cc, downloads: 0, redownloads: 0, updates: 0 };
+        if (/^F?1/.test(type)) row.downloads += units;
+        else if (/^F?3/.test(type)) row.redownloads += units;
+        else if (/^F?7/.test(type)) row.updates += units;
+        per.set(cc, row);
+      }
+      sales.push({ day: d, territory: '' }, ...per.values());
+    }
+  });
+
   // Leave out what could not be read (undefined drops from the JSON), so the last good copy is kept.
-  return { ok: errors.length === 0, app: app ?? undefined, groups, builds, points, feedback, errors };
+  return { ok: errors.length === 0, app: app ?? undefined, groups, builds, points, feedback, reviews, ratings, sales, errors };
 }
 
 // ---------- Entry ----------
@@ -257,11 +353,14 @@ Deno.serve(async (req) => {
 
   calls = 0;
   try {
-    const r = await sync(new Set<string>(begin.known ?? []));
+    const r = await sync(new Set<string>(begin.known ?? []), begin.sales_days ?? []);
     const error = r.errors.map((e) => `${e.step}: ${e.message}`).join('; ');
     const { error: saveError } = await db.rpc('appstore_save', { p_run: begin.run, p: { ...r, calls, error } });
     if (saveError) throw saveError;
-    return reply(req, 200, { ok: r.ok, configured: true, calls, points: r.points.length, feedback: r.feedback.length, errors: r.errors });
+    return reply(req, 200, {
+      ok: r.ok, configured: true, calls, points: r.points.length, feedback: r.feedback.length,
+      reviews: r.reviews?.length ?? 0, sales_days: new Set(r.sales.map((x) => x.day)).size, errors: r.errors,
+    });
   } catch (e) {
     const message = e instanceof AppleError && (e.status === 401 || e.status === 403)
       ? 'Apple refused the API key. Check the key ID, issuer ID and the .p8 file, and that the key has not been revoked.'
