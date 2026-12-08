@@ -10,7 +10,7 @@
 //   ASC_ISSUER_ID    the issuer ID shown on the same page
 //   ASC_PRIVATE_KEY  the contents of the downloaded AuthKey_<id>.p8 file
 //   ASC_APP_ID       optional; Sleep Moore's Apple ID, 6837736590 by default
-//   ASC_VENDOR_NUMBER optional; the vendor number on Payments and Financial Reports (95206634 by default)
+//   ASC_VENDOR_NUMBER optional; the vendor number on Payments and Financial Reports (AI-GENDA LLC, 95305652 by default)
 //   ASC_SALES_KEY_ID / ASC_SALES_PRIVATE_KEY  optional; a second key with the Sales or Finance role, used
 //                    only for the daily sales reports when the main key's role cannot read them
 //
@@ -30,9 +30,10 @@ const API = 'https://api.appstoreconnect.apple.com';
 const APP_ID = Deno.env.get('ASC_APP_ID') || '6837736590';
 const ORIGIN = /^https:\/\/(www\.)?sleepmoore\.app$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const BUCKET = 'appstore-feedback';
-const VENDOR = Deno.env.get('ASC_VENDOR_NUMBER') || '95206634';
-// Sales reports start from the App Store launch; storefronts checked for star ratings.
-const SALES_FROM = '2026-11-24';
+const VENDOR = Deno.env.get('ASC_VENDOR_NUMBER') || '95305652';
+// Sales reports start when the app went back on sale under AI-GENDA LLC (it was off sale from
+// 2026-11-24, the personal vendor 95206634 has no reports for this key); storefronts for star ratings.
+const SALES_FROM = '2026-12-07';
 const STOREFRONTS = ['us', 'gb', 'ca', 'au', 'ie', 'nz', 'de', 'fr', 'es', 'it', 'nl', 'se', 'in', 'br', 'mx', 'jp'];
 
 type Json = Record<string, any>;
@@ -290,6 +291,8 @@ async function sync(known: Set<string>, salesDays: string[]) {
           if (d <= twoDaysAgo) sales.push({ day: d, territory: '' });
           continue;
         }
+        // Before a day's report is published Apple can answer 500 instead of 404 (seen on the new vendor): try again next run.
+        if (e instanceof AppleError && e.status >= 500 && d > twoDaysAgo) continue;
         if (e instanceof AppleError && e.status === 403) {
           throw new Error('The API key cannot read sales reports. Give it the Sales or Finance role, or add a second key with one of them.');
         }
