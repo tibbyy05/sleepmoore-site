@@ -202,6 +202,7 @@ function trendTitle(noun: string, cur: number | null | undefined, prev: number |
   const p = period();
   if (!S.compare || cur == null || prev == null) return { title: `${p.label}: ${int(cur)} ${noun.toLowerCase()}`, tone: 'flat' };
   if (prev === 0) return cur > 0 ? { title: `${noun} are new this period: ${int(cur)}, none ${prevName()}`, tone: 'up' } : { title: `No ${noun.toLowerCase()} yet, same as ${prevName()}`, tone: 'flat' };
+  if (cur === 0) return { title: `No ${noun.toLowerCase()} this period, down from ${int(prev)} ${prevName()}`, tone: 'down' };
   const change = ((cur - prev) / prev) * 100;
   if (Math.abs(change) < 5) return { title: `${noun} steady, about the same as ${prevName()}`, tone: 'flat' };
   const by = Math.abs(change) >= 100 ? `${(cur / prev).toFixed(1).replace(/\.0$/, '')}×` : `${Math.round(Math.abs(change))}%`;
