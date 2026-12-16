@@ -25,7 +25,11 @@ export function ms(v: number | null | undefined, metric: string) {
 
 let regionNames: Intl.DisplayNames | null = null;
 try { regionNames = new Intl.DisplayNames(['en'], { type: 'region' }); } catch { /* old browser */ }
-export const countryName = (cc: string) => (!cc ? 'Unknown' : regionNames?.of(cc) ?? cc);
+// Codes the browser does not know (Search Console sends three-letter ones like 'pak') throw; show them as given.
+export const countryName = (cc: string) => {
+  if (!cc) return 'Unknown';
+  try { return regionNames?.of(cc) ?? cc; } catch { return cc.toUpperCase(); }
+};
 
 let langNames: Intl.DisplayNames | null = null;
 try { langNames = new Intl.DisplayNames(['en'], { type: 'language' }); } catch { /* old browser */ }

@@ -362,6 +362,16 @@ const A3: Record<string, string> = {
   USA: 'US', GBR: 'GB', CAN: 'CA', AUS: 'AU', IRL: 'IE', NZL: 'NZ', DEU: 'DE', FRA: 'FR', ESP: 'ES', ITA: 'IT', NLD: 'NL', SWE: 'SE', NOR: 'NO',
   DNK: 'DK', FIN: 'FI', CHE: 'CH', AUT: 'AT', BEL: 'BE', PRT: 'PT', POL: 'PL', IND: 'IN', BRA: 'BR', MEX: 'MX', JPN: 'JP', KOR: 'KR', SGP: 'SG',
   ZAF: 'ZA', PHL: 'PH', MYS: 'MY', ARE: 'AE', SAU: 'SA', TUR: 'TR', ISR: 'IL', HKG: 'HK', TWN: 'TW', ARG: 'AR', CHL: 'CL', COL: 'CO',
+  // More that Search Console reports
+  VNM: 'VN', PAK: 'PK', MAR: 'MA', RUS: 'RU', PER: 'PE', THA: 'TH', BGD: 'BD', TUN: 'TN', UGA: 'UG', IDN: 'ID', AZE: 'AZ', DZA: 'DZ',
+  ALB: 'AL', BLR: 'BY', CZE: 'CZ', HRV: 'HR', IRN: 'IR', JAM: 'JM', KAZ: 'KZ', KWT: 'KW', NGA: 'NG', PRY: 'PY', UKR: 'UA', PAN: 'PA',
+  GHA: 'GH', COD: 'CD', LBN: 'LB', EGY: 'EG', KEN: 'KE', KHM: 'KH', OMN: 'OM', COG: 'CG', UZB: 'UZ', PRI: 'PR', VEN: 'VE', BGR: 'BG',
+  QAT: 'QA', ROU: 'RO', CMR: 'CM', SOM: 'SO', SWZ: 'SZ', BOL: 'BO', HTI: 'HT', BIH: 'BA', GRC: 'GR', BHS: 'BS', BEN: 'BJ', LAO: 'LA',
+  LKA: 'LK', MKD: 'MK', NER: 'NE', BHR: 'BH', ECU: 'EC', NPL: 'NP', DOM: 'DO', CHN: 'CN', HUN: 'HU', SVK: 'SK', SVN: 'SI', SRB: 'RS',
+  LTU: 'LT', LVA: 'LV', EST: 'EE', ISL: 'IS', LUX: 'LU', CYP: 'CY', MLT: 'MT', GEO: 'GE', ARM: 'AM', JOR: 'JO', IRQ: 'IQ', ETH: 'ET',
+  TZA: 'TZ', ZWE: 'ZW', ZMB: 'ZM', SEN: 'SN', CIV: 'CI', URY: 'UY', CRI: 'CR', GTM: 'GT', HND: 'HN', SLV: 'SV', NIC: 'NI', CUB: 'CU',
+  TTO: 'TT', MMR: 'MM', MNG: 'MN', KGZ: 'KG', TJK: 'TJ', AFG: 'AF', YEM: 'YE', SYR: 'SY', LBY: 'LY', SDN: 'SD', MOZ: 'MZ', AGO: 'AO',
+  NAM: 'NA', BWA: 'BW', MDG: 'MG', RWA: 'RW', MUS: 'MU', FJI: 'FJ', PNG: 'PG', MDA: 'MD', MNE: 'ME', MAC: 'MO', BRN: 'BN', MDV: 'MV',
 };
 export const alpha2 = (a3: string) => A3[a3] ?? a3;
 
