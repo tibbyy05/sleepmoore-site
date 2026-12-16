@@ -37,8 +37,9 @@ const GROUPS = [
     { id: 'audience', label: 'Audience', icon: 'users' },
     { id: 'clicks', label: 'Clicks & goals', icon: 'target' },
     { id: 'performance', label: 'Speed', icon: 'lightning' },
+    { id: 'search', label: 'Google search', icon: 'google-logo' },
   ] },
-  { label: 'Content', items: [{ id: 'sounds', label: 'Sounds', icon: 'music-notes' }] },
+  { label: 'Content', items: [{ id: 'sounds', label: 'Sounds', icon: 'music-notes' }, { id: 'youtube', label: 'YouTube', icon: 'youtube-logo' }] },
   { label: 'App', items: [{ id: 'appstore', label: 'App Store', icon: 'app-store-logo' }] },
 ];
 const NAV = [...GROUPS.flatMap((g) => g.items), { id: 'settings', label: 'Settings', icon: 'gear-six' }];

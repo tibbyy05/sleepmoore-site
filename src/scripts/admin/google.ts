@@ -1,0 +1,301 @@
+/* The Google search and YouTube sections of the admin page. Numbers come from the `google-sync` edge
+   function (Search Console and the YouTube Data API, read with a read-only Google service account)
+   and are read through public.admin_google.
+   Search: clicks, impressions, click rate and average position per day, with the searches, pages,
+   countries and devices behind them. YouTube: the channel's public counters, snapshotted twice a
+   day, so views in a period are the growth between two snapshots. */
+import { alpha2, type AppCtx } from './app-store';
+import { lineChart, type Point } from './chart';
+import { ago, countryName, esc, fmtDate, icon, int, num, pct } from './format';
+
+type Row = Record<string, any> & { key: string };
+type Totals = { clicks: number; impressions: number; position: number | null };
+type Sitemap = { path: string; submitted: string; downloaded: string; errors: number; warnings: number; pending: boolean; urls: number };
+type Video = { id: string; title: string; published: string; thumb: string; seconds: number; short: boolean; live: string };
+type Snap = { views: number; likes: number; comments: number; subscribers: number | null; day: string };
+type Data = {
+  state: {
+    synced_at: string | null; ok: boolean; errors: { step: string; message: string }[];
+    search: { site?: string; sitemaps?: Sitemap[] };
+    youtube: { channel?: { id: string; title: string; thumb: string; videos: number }; videos?: Video[] };
+  } | null;
+  search_latest: string | null;
+  search_series: { day: string; clicks: number; impressions: number; position: number | null }[];
+  search_totals: Totals;
+  search_prev: Totals;
+  search_rows: Partial<Record<'query' | 'page' | 'country' | 'device', { key: string; clicks: number; impressions: number; position: number | null }[]>>;
+  yt_now: Record<string, Snap>;
+  yt_before: Record<string, Snap>;
+  yt_series: { day: string; views: number; subscribers: number | null }[];
+  yt_first: string | null;
+};
+
+const SITE = 'https://sleepmoore.app/';
+const GSC = `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(SITE)}`;
+const STUDIO = 'https://studio.youtube.com/';
+
+type SearchMetric = 'clicks' | 'impressions' | 'ctr' | 'position';
+const SEARCH: { id: SearchMetric; label: string; help: string }[] = [
+  { id: 'clicks', label: 'Clicks', help: 'Times someone clicked through to sleepmoore.app from a Google search.' },
+  { id: 'impressions', label: 'Impressions', help: 'Times a sleepmoore.app page was shown in Google results, whether or not anyone scrolled to it.' },
+  { id: 'ctr', label: 'Click rate', help: 'Clicks divided by impressions.' },
+  { id: 'position', label: 'Average position', help: 'Where the site appeared on average in the results. 1 is the top; lower is better.' },
+];
+let searchMetric: SearchMetric = 'clicks';
+let cache: { key: string; at: number; data: Data } | null = null;
+let chartOff: (() => void) | null = null;
+let bound: { host: HTMLElement; fn: (e: Event) => void } | null = null;
+let syncing = false;
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayDate = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const ctr = (t: { clicks: number; impressions: number }) => (t.impressions ? (t.clicks / t.impressions) * 100 : null);
+
+export async function loadGoogle(ctx: AppCtx, force = false) {
+  const p = ctx.period();
+  const key = `${ymd(p.from)}|${ymd(p.to)}`;
+  if (!force && cache && cache.key === key && Date.now() - cache.at < 60000) return cache.data;
+  const { data, error } = await ctx.db.rpc('admin_google', { p_from: ymd(p.from), p_to: ymd(p.to) });
+  if (error) throw error;
+  cache = { key, at: Date.now(), data: data as Data };
+  return cache.data;
+}
+
+async function load(host: HTMLElement, ctx: AppCtx, force: boolean) {
+  if (!host.innerHTML) host.innerHTML = `<div class="card"><div class="card-body"><span class="skel" style="width:40%"></span><span class="skel" style="width:70%;margin-top:12px"></span></div></div>`;
+  else host.classList.add('loading-veil');
+  try {
+    const d = await loadGoogle(ctx, force);
+    if (!ctx.isCurrent()) return null;
+    host.classList.remove('loading-veil');
+    return d;
+  } catch (e) {
+    const err = e as { code?: string; message?: string };
+    if (err?.code === 'PGRST202' || /could not find the function/i.test(err?.message ?? '')) {
+      host.classList.remove('loading-veil');
+      host.innerHTML = ctx.card('Google data is not set up yet', ctx.emptyBox('The Google tables and sync are not installed on the database yet.', 'magnifying-glass'));
+      return null;
+    }
+    ctx.handleError(e, host);
+    return null;
+  }
+}
+
+function bindClicks(host: HTMLElement, ctx: AppCtx, redraw: () => void) {
+  if (bound) bound.host.removeEventListener('click', bound.fn);
+  const fn = (e: Event) => {
+    const t = e.target as HTMLElement;
+    const m = t.closest<HTMLElement>('[data-search-metric]');
+    if (m) { searchMetric = m.dataset.searchMetric as SearchMetric; redraw(); return; }
+    if (t.closest('[data-google-sync]')) syncNow(host, ctx, redraw);
+  };
+  host.addEventListener('click', fn);
+  bound = { host, fn };
+  ctx.onCleanup(() => { host.removeEventListener('click', fn); chartOff?.(); chartOff = null; });
+}
+
+async function syncNow(host: HTMLElement, ctx: AppCtx, redraw: () => void) {
+  if (syncing) return;
+  syncing = true;
+  const btn = host.querySelector<HTMLButtonElement>('[data-google-sync]');
+  if (btn) { btn.disabled = true; btn.classList.add('is-spinning'); }
+  try {
+    const { data, error } = await ctx.db.functions.invoke('google-sync', { body: { trigger: 'manual' } });
+    if (error) ctx.toast('Sync failed. Try again in a minute.', true);
+    else if (data?.ok) ctx.toast(`Synced: ${int(data.search_days)} days of search, ${int(data.videos)} videos`);
+    else ctx.toast(`Synced with gaps: ${data?.errors?.[0]?.message ?? 'see the note at the top'}`, true);
+  } catch { ctx.toast('Sync failed. Check your connection.', true); }
+  syncing = false;
+  cache = null;
+  if (ctx.isCurrent()) redraw();
+}
+
+const syncLine = (d: Data) => {
+  const at = d.state?.synced_at;
+  return `<div class="g-sync faint">${at ? `Updated ${esc(ago(at))}` : 'Not synced yet'} · <button class="link-btn" type="button" data-google-sync>${icon('arrows-clockwise')}Sync now</button></div>`;
+};
+
+const errorCard = (d: Data, step: string, what: string) => {
+  const e = d.state?.errors?.find((x) => x.step === step || x.step === 'sync');
+  if (!e) return '';
+  const perm = /sufficient permission|403/.test(e.message);
+  return `<div class="card app-alert"><div class="card-body">${icon('warning-circle')}<div><b>${esc(what)} could not be read on the last sync.</b>
+    <p class="faint" style="margin:4px 0 0">${perm ? 'Google has not given the dashboard’s reader access to Search Console yet. Owner: Search Console › Settings › Users and permissions › Add user, sleepmoore-dashboard@ai-genda-475423.iam.gserviceaccount.com, permission Restricted.' : esc(e.message)}</p></div></div></div>`;
+};
+
+// ---------- Google search ----------
+export async function renderSearch(host: HTMLElement, ctx: AppCtx, force = false) {
+  const d = await load(host, ctx, force);
+  if (!d) return;
+  const redraw = () => renderSearch(host, ctx, false);
+  bindClicks(host, ctx, redraw);
+  const t = d.search_totals, pt = d.search_prev, compare = ctx.compare();
+  const value = (m: SearchMetric, x: Totals) => (m === 'ctr' ? ctr(x) : m === 'position' ? x.position : x[m]);
+  const fmt = (m: SearchMetric, v: number | null) => (v == null ? '—' : m === 'ctr' ? pct(v) : m === 'position' ? v.toFixed(1) : num(v));
+  const latest = d.search_latest ? fmtDate(dayDate(d.search_latest)) : null;
+  const rows = d.search_rows ?? {};
+  const tr = ctx.trendTitle('Google clicks', t.clicks, pt.clicks);
+  const hasData = t.impressions > 0;
+
+  host.innerHTML = `
+    ${ctx.brief({ ...tr, facts: [
+      `<b class="num">${esc(int(t.impressions))}</b> times shown in Google`,
+      `<b class="num">${esc(int(t.clicks))}</b> ${t.clicks === 1 ? 'click' : 'clicks'}`,
+      t.position != null ? `average position <b class="num">${esc(t.position.toFixed(1))}</b>` : 'no position yet',
+    ] })}
+    ${errorCard(d, 'search', 'Search Console')}
+    <div class="card">
+      <div class="kpis app-kpis">${SEARCH.map((m) => `
+        <button class="kpi" type="button" aria-pressed="${m.id === searchMetric}" data-search-metric="${m.id}" title="${esc(m.help)}">
+          <span class="kpi-label">${esc(m.label)}</span>
+          <span class="kpi-value num">${esc(fmt(m.id, value(m.id, t)))}</span>
+          <span class="kpi-prev">${compare ? `${ctx.delta(value(m.id, t), value(m.id, pt), m.id === 'position')} <span class="faint">vs ${esc(fmt(m.id, value(m.id, pt)))}</span>` : esc(ctx.period().label)}</span>
+        </button>`).join('')}
+      </div>
+      <div class="chart-wrap"><div class="chart" id="search-chart"></div></div>
+      <p class="note" style="padding:0 18px 14px;margin:0">${icon('info')} ${esc(SEARCH.find((m) => m.id === searchMetric)!.help)} Google publishes these about two days behind${latest ? `; latest day in: ${esc(latest)}` : ''}. ${syncLine(d)}</p>
+    </div>
+    <div class="grid g2 section-gap">
+      ${ctx.card('What people searched', searchTable(ctx, 'gsc-queries', rows.query ?? [], 'Search', (k) => esc(k)), {
+        sub: 'Google hides rare searches, so these add up to less than the total',
+        end: ctx.exportBtn('gsc-queries', toRows(rows.query), csvCols('Search')),
+      })}
+      ${ctx.card('Pages people landed on', searchTable(ctx, 'gsc-pages', rows.page ?? [], 'Page', (k) => {
+        const path = k.replace(/^https?:\/\/[^/]+/, '') || '/';
+        return `<a href="${esc(k)}" target="_blank" rel="noopener">${esc(path)}</a>`;
+      }), { end: ctx.exportBtn('gsc-pages', toRows(rows.page), csvCols('Page')) })}
+    </div>
+    <div class="grid g2 section-gap">
+      ${ctx.card('Countries', bars(ctx, (rows.country ?? []).map((r) => ({ ...r, key: countryName(alpha2(r.key.toUpperCase())) }))), { sub: 'by times shown' })}
+      ${ctx.card('Devices', bars(ctx, (rows.device ?? []).map((r) => ({ ...r, key: r.key.charAt(0) + r.key.slice(1).toLowerCase() }))), { sub: 'by times shown' })}
+    </div>
+    <div class="section-gap">${ctx.card('Sitemaps', sitemaps(ctx, d.state?.search?.sitemaps ?? []), {
+      sub: 'The list of pages Google is told about',
+      end: `<a class="btn btn-sm btn-ghost" href="${GSC}" target="_blank" rel="noopener">${icon('arrow-up-right')}Open Search Console</a>`,
+    })}</div>`;
+
+  chartOff?.();
+  const chart = host.querySelector<HTMLElement>('#search-chart')!;
+  const pts: Point[] = d.search_series.map((s) => ({
+    t: dayDate(s.day),
+    v: !d.search_latest || s.day > d.search_latest ? null : searchMetric === 'ctr' ? ctr(s) ?? 0 : searchMetric === 'position' ? s.position : s[searchMetric],
+  }));
+  chartOff = lineChart(chart, { cur: pts, prev: null, bucket: 'day', fmt: (v) => fmt(searchMetric, v), label: SEARCH.find((m) => m.id === searchMetric)!.label });
+  if (!hasData) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">${d.state?.synced_at && !d.state.errors.some((e) => e.step === 'search') ? 'No Google searches showed the site in this period' : 'Waiting for the first Search Console sync'}</div>`);
+}
+
+const toRows = (list?: { key: string; clicks: number; impressions: number; position: number | null }[]): Row[] => (list ?? []).map((r) => ({ ...r }));
+const csvCols = (label: string) => [
+  { id: 'key', label, get: (r: Row) => r.key },
+  { id: 'clicks', label: 'Clicks', get: (r: Row) => r.clicks },
+  { id: 'impressions', label: 'Impressions', get: (r: Row) => r.impressions },
+  { id: 'ctr', label: 'Click rate %', get: (r: Row) => (r.impressions ? Math.round((r.clicks / r.impressions) * 1000) / 10 : null) },
+  { id: 'position', label: 'Position', get: (r: Row) => r.position },
+];
+
+function searchTable(ctx: AppCtx, id: string, list: { key: string; clicks: number; impressions: number; position: number | null }[], label: string, cell: (k: string) => string) {
+  if (!list.length) return ctx.emptyBox('Nothing yet for this period.', 'magnifying-glass');
+  const cols = csvCols(label).map((c) => ({
+    ...c,
+    ...(c.id === 'key' ? { html: (r: Row) => `<span class="k"><span>${cell(r.key)}</span></span>` } : {}),
+    ...(c.id === 'ctr' ? { label: 'Click rate', fmt: (v: number | null) => pct(v) } : {}),
+    ...(c.id === 'position' ? { fmt: (v: number | null) => (v == null ? '—' : v.toFixed(1)) } : {}),
+    ...(c.id === 'clicks' || c.id === 'impressions' ? { fmt: (v: number) => int(v) } : {}),
+  }));
+  return ctx.table(id, toRows(list), cols, { sort: 'impressions', limit: 10 });
+}
+
+function bars(ctx: AppCtx, list: { key: string; clicks: number; impressions: number }[]) {
+  if (!list.length) return ctx.emptyBox('Nothing yet for this period.', 'globe');
+  const top = Math.max(...list.map((c) => c.impressions), 1);
+  return `<div class="funnel store-countries">${list.slice(0, 10).map((c) => `
+    <div class="fstep">
+      <div class="fstep-top"><b>${esc(c.key)}</b><span class="v">${int(c.impressions)}</span></div>
+      <div class="fbar"><i style="width:${((c.impressions / top) * 100).toFixed(1)}%"></i></div>
+      <div class="fdrop">${int(c.clicks)} ${c.clicks === 1 ? 'click' : 'clicks'}</div>
+    </div>`).join('')}</div>`;
+}
+
+function sitemaps(ctx: AppCtx, list: Sitemap[]) {
+  if (!list.length) return ctx.emptyBox('No sitemap information yet.', 'file-text');
+  return `<div class="app-status">${list.map((s) => `
+    <div class="app-status-row"><span>${esc(s.path.replace(/^https?:\/\/[^/]+/, ''))} <span class="faint">· ${esc(int(s.urls))} pages · read by Google ${s.downloaded ? esc(ago(s.downloaded)) : 'not yet'}</span></span>
+      ${s.errors ? `<span class="pill bad">${icon('x-circle')}${esc(int(s.errors))} errors</span>` : s.warnings ? `<span class="pill warn">${icon('warning-circle')}${esc(int(s.warnings))} warnings</span>` : s.pending ? `<span class="pill neutral">${icon('hourglass')}Pending</span>` : `<span class="pill good">${icon('check-circle')}OK</span>`}
+    </div>`).join('')}</div>`;
+}
+
+// ---------- YouTube ----------
+export async function renderYouTube(host: HTMLElement, ctx: AppCtx, force = false) {
+  const d = await load(host, ctx, force);
+  if (!d) return;
+  const redraw = () => renderYouTube(host, ctx, false);
+  bindClicks(host, ctx, redraw);
+  const yt = d.state?.youtube ?? {};
+  const videos = yt.videos ?? [];
+  const now = d.yt_now ?? {}, before = d.yt_before ?? {};
+  const ch = now.channel, chBefore = before.channel;
+  // Views in the period: growth since the last snapshot before it. Tracking began on yt_first, so a
+  // period that starts earlier only counts from then.
+  const startedLate = !chBefore;
+  const gained = (id: string) => (now[id] ? now[id].views - (before[id]?.views ?? (startedLate ? now[id].views : 0)) : 0);
+  const periodViews = ch ? (chBefore ? ch.views - chBefore.views : 0) : 0;
+  const subs = ch?.subscribers ?? null;
+  const subsGained = ch && chBefore && ch.subscribers != null && chBefore.subscribers != null ? ch.subscribers - chBefore.subscribers : null;
+  const first = d.yt_first ? fmtDate(dayDate(d.yt_first)) : null;
+
+  const rows: Row[] = videos.map((v) => ({
+    key: v.id, title: v.title, thumb: v.thumb, published: v.published, kind: v.live !== 'none' ? 'Live' : v.short ? 'Short' : 'Video',
+    views: now[v.id]?.views ?? 0, period: before[v.id] ? gained(v.id) : null, likes: now[v.id]?.likes ?? 0, comments: now[v.id]?.comments ?? 0,
+  }));
+  const cols = [
+    { id: 'title', label: 'Video', get: (r: Row) => r.title, html: (r: Row) => `<a class="yt-row" href="https://www.youtube.com/watch?v=${esc(r.key)}" target="_blank" rel="noopener">${r.thumb ? `<img src="${esc(r.thumb)}" alt="" width="96" height="54" loading="lazy">` : ''}<span><b>${esc(r.title)}</b><span class="faint">${esc(r.kind)} · ${esc(fmtDate(new Date(r.published)))}</span></span></a>` },
+    { id: 'views', label: 'Views', get: (r: Row) => r.views, fmt: (v: number) => int(v) },
+    { id: 'period', label: 'In this period', get: (r: Row) => r.period, fmt: (v: number | null) => (v == null ? '—' : `+${int(v)}`) },
+    { id: 'likes', label: 'Likes', get: (r: Row) => r.likes, fmt: (v: number) => int(v) },
+    { id: 'comments', label: 'Comments', get: (r: Row) => r.comments, fmt: (v: number) => int(v) },
+  ];
+  const kpi = (label: string, value: string, sub: string, help: string) => `<div class="kpi kpi-static" title="${esc(help)}"><span class="kpi-label">${esc(label)}</span><span class="kpi-value num">${esc(value)}</span><span class="kpi-prev">${sub}</span></div>`;
+
+  host.innerHTML = `
+    ${ctx.brief({
+      title: startedLate ? `YouTube: ${int(ch?.views ?? 0)} views in total` : periodViews > 0 ? `${int(periodViews)} YouTube ${periodViews === 1 ? 'view' : 'views'} ${ctx.period().label.toLowerCase()}` : `No new YouTube views ${ctx.period().label.toLowerCase()}`,
+      tone: periodViews > 0 ? 'up' : 'flat',
+      facts: [
+        `<b class="num">${esc(subs == null ? '—' : int(subs))}</b> subscribers`,
+        `<b class="num">${esc(int(videos.length))}</b> videos`,
+        startedLate && first ? `counting daily from ${esc(first)}` : `<b class="num">${esc(int(ch?.views ?? 0))}</b> views all time`,
+      ],
+    })}
+    ${errorCard(d, 'youtube', 'YouTube')}
+    <div class="card">
+      <div class="kpis app-kpis">
+        ${kpi('Views in period', startedLate ? '—' : int(periodViews), startedLate ? `Tracking from ${esc(first ?? 'today')}` : esc(ctx.period().label), 'Growth in the channel’s public view count over the period.')}
+        ${kpi('Total views', int(ch?.views ?? 0), 'All time', 'Every view across all videos and streams.')}
+        ${kpi('Subscribers', subs == null ? '—' : int(subs), subsGained == null ? 'All time' : `${subsGained >= 0 ? '+' : ''}${esc(int(subsGained))} in period`, 'People subscribed to the channel.')}
+        ${kpi('Videos', int(videos.length), `${esc(int(videos.filter((v) => v.short).length))} Shorts`, 'Public uploads on the channel.')}
+      </div>
+      <div class="chart-wrap"><div class="chart" id="yt-chart"></div></div>
+      <p class="note" style="padding:0 18px 14px;margin:0">${icon('info')} Views per day from YouTube’s public counters, read twice a day. Watch time and where viewers came from are in <a href="${STUDIO}" target="_blank" rel="noopener">YouTube Studio</a>. ${syncLine(d)}</p>
+    </div>
+    <div class="section-gap">${ctx.card('Videos', rows.length ? ctx.table('yt-videos', rows, cols, { sort: 'views', limit: 25 }) : ctx.emptyBox('No videos read yet.', 'play-circle'), {
+      sub: yt.channel?.title ?? '',
+      end: `${ctx.exportBtn('yt-videos', rows, cols)}<a class="btn btn-sm btn-ghost" href="https://www.youtube.com/channel/${esc(yt.channel?.id ?? '')}" target="_blank" rel="noopener">${icon('arrow-up-right')}Open channel</a>`,
+    })}</div>`;
+
+  chartOff?.();
+  const chart = host.querySelector<HTMLElement>('#yt-chart')!;
+  // Daily views are the difference between consecutive snapshots; the first day in range has no
+  // snapshot before it unless tracking started earlier (the series includes the day before).
+  const snaps = d.yt_series;
+  const byDay = new Map<string, number>();
+  for (let i = 1; i < snaps.length; i++) byDay.set(snaps[i].day, Math.max(0, snaps[i].views - snaps[i - 1].views));
+  const p = ctx.period();
+  const pts: Point[] = [];
+  const today = ymd(new Date());
+  for (let t = new Date(p.from); t < p.to; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
+    const k = ymd(t);
+    pts.push({ t, v: k > today ? null : byDay.has(k) ? byDay.get(k)! : (d.yt_first && k > d.yt_first ? 0 : null) });
+  }
+  chartOff = lineChart(chart, { cur: pts, prev: null, bucket: 'day', fmt: num, label: 'YouTube views' });
+  if (!byDay.size) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">Daily views appear after the second day of tracking${first ? ` (started ${esc(first)})` : ''}</div>`);
+}

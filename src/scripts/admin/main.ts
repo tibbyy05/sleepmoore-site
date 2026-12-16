@@ -3,6 +3,7 @@
    the URL (section in the hash, range and filters in the query) so any view can be bookmarked. */
 import { createClient, type Session } from '@supabase/supabase-js';
 import { renderApp, type AppCtx } from './app-store';
+import { renderSearch, renderYouTube } from './google';
 import { bindTips, lineChart, type Point } from './chart';
 import { globe } from './globe';
 import {
@@ -38,20 +39,20 @@ type Report = {
   first_seen: string | null;
 } & Record<string, any>;
 
-const VIEWS = ['home', 'overview', 'live', 'visits', 'pages', 'sources', 'audience', 'clicks', 'sounds', 'performance', 'appstore', 'settings'] as const;
+const VIEWS = ['home', 'overview', 'live', 'visits', 'pages', 'sources', 'audience', 'clicks', 'sounds', 'performance', 'search', 'youtube', 'appstore', 'settings'] as const;
 type View = (typeof VIEWS)[number];
 const TITLES: Record<View, string> = {
   home: 'Home', overview: 'Overview', live: 'Live', visits: 'Visits', pages: 'Pages', sources: 'Sources', audience: 'Audience',
-  clicks: 'Clicks & goals', sounds: 'Sounds', performance: 'Speed', appstore: 'App Store', settings: 'Settings',
+  clicks: 'Clicks & goals', sounds: 'Sounds', performance: 'Speed', search: 'Google search', youtube: 'YouTube', appstore: 'App Store', settings: 'Settings',
 };
 /** The sidebar group each section belongs to, shown above the page title. */
 const GROUP_OF: Partial<Record<View, string>> = {
-  overview: 'Website', live: 'Website', visits: 'Website', pages: 'Website', sources: 'Website', audience: 'Website', clicks: 'Website', performance: 'Website',
-  sounds: 'Content', appstore: 'App', settings: 'Account',
+  overview: 'Website', live: 'Website', visits: 'Website', pages: 'Website', sources: 'Website', audience: 'Website', clicks: 'Website', performance: 'Website', search: 'Website',
+  sounds: 'Content', youtube: 'Content', appstore: 'App', settings: 'Account',
 };
 const ICON_OF: Record<View, string> = {
   home: 'house', overview: 'chart-line', live: 'broadcast', visits: 'footprints', pages: 'file-text', sources: 'share-network', audience: 'globe',
-  clicks: 'cursor-click', sounds: 'music-notes', performance: 'gauge', appstore: 'apple-logo', settings: 'gear',
+  clicks: 'cursor-click', sounds: 'music-notes', performance: 'gauge', search: 'google-logo', youtube: 'youtube-logo', appstore: 'apple-logo', settings: 'gear',
 };
 const USES_REPORT = new Set<View>(['overview', 'pages', 'sources', 'audience', 'clicks', 'sounds', 'performance']);
 
@@ -332,6 +333,8 @@ async function refresh(force = false) {
   if (S.view === 'live') return renderLive(host, true);
   if (S.view === 'visits') return renderVisits(host);
   if (S.view === 'appstore') return renderApp(host, appCtx(seq), force).then(() => bindTips(host));
+  if (S.view === 'search') return renderSearch(host, appCtx(seq, 'search'), force).then(() => bindTips(host));
+  if (S.view === 'youtube') return renderYouTube(host, appCtx(seq, 'youtube'), force).then(() => bindTips(host));
   if (S.view === 'home') return renderHome(host, { ...appCtx(seq), isCurrent: () => seq === loadSeq && S.view === 'home', report: loadReport, online: () => onlineNow, prevName }, force);
   if (!host.innerHTML) host.innerHTML = skeleton();
   else host.classList.add('loading-veil');
@@ -346,13 +349,13 @@ async function refresh(force = false) {
 }
 
 /** The App section (app-store.ts) borrows the client, period and building blocks from here. */
-function appCtx(seq: number): AppCtx {
+function appCtx(seq: number, view: View = 'appstore'): AppCtx {
   return {
     db, tz, period, card, table, exportBtn, emptyBox, toast, handleError, brief, trendTitle,
     compare: () => S.compare,
     delta: (cur, prev, lowerIsBetter) => delta(cur, prev, lowerIsBetter ? ({ lowerIsBetter: true } as Metric) : undefined),
     onCleanup: (fn) => cleanup.push(fn),
-    isCurrent: () => seq === loadSeq && S.view === 'appstore',
+    isCurrent: () => seq === loadSeq && S.view === view,
   };
 }
 
@@ -386,7 +389,7 @@ function renderChrome() {
   $('#range-label').textContent = p.label;
   $('#tools').hidden = S.view === 'settings' || S.view === 'live';
   $('#compare').setAttribute('aria-pressed', String(S.compare));
-  $('#compare').hidden = !((USES_REPORT.has(S.view) && S.view !== 'performance') || S.view === 'appstore' || S.view === 'home');
+  $('#compare').hidden = !((USES_REPORT.has(S.view) && S.view !== 'performance') || S.view === 'appstore' || S.view === 'search' || S.view === 'home');
   // Home keeps the bar to the date range and Compare (owner's mock); refresh lives in search.
   $('#refresh').hidden = S.view === 'home';
   $('[data-online-pill]').hidden = !onlineNow || S.view === 'home';

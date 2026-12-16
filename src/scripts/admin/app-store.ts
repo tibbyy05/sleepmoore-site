@@ -363,7 +363,7 @@ const A3: Record<string, string> = {
   DNK: 'DK', FIN: 'FI', CHE: 'CH', AUT: 'AT', BEL: 'BE', PRT: 'PT', POL: 'PL', IND: 'IN', BRA: 'BR', MEX: 'MX', JPN: 'JP', KOR: 'KR', SGP: 'SG',
   ZAF: 'ZA', PHL: 'PH', MYS: 'MY', ARE: 'AE', SAU: 'SA', TUR: 'TR', ISR: 'IL', HKG: 'HK', TWN: 'TW', ARG: 'AR', CHL: 'CL', COL: 'CO',
 };
-const alpha2 = (a3: string) => A3[a3] ?? a3;
+export const alpha2 = (a3: string) => A3[a3] ?? a3;
 
 function drawChart(host: HTMLElement, d: Data, prev: Data | null) {
   chartOff?.();
