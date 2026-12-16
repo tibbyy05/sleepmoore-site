@@ -24,7 +24,9 @@ export function lineChart(host: HTMLElement, o: Opts) {
     if (!W || !H) return;
     const padL = 44, padR = 12, padT = 12, padB = 26;
     const vals = [...o.cur, ...(o.prev ?? [])].map((p) => p.v ?? 0);
-    const max = niceMax(Math.max(0, ...vals) * 1.08);
+    // Counts (downloads, visits) get whole-number gridlines: "0.63 downloads" reads as a bug.
+    const whole = vals.every((v) => Number.isInteger(v));
+    const max = whole ? Math.max(4, Math.ceil(niceMax(Math.max(0, ...vals) * 1.08) / 4) * 4) : niceMax(Math.max(0, ...vals) * 1.08);
     const n = o.cur.length;
     const x = (i: number) => padL + (n <= 1 ? (W - padL - padR) / 2 : (i * (W - padL - padR)) / (n - 1));
     const y = (v: number) => padT + (H - padT - padB) * (1 - v / max);

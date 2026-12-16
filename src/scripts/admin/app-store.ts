@@ -94,6 +94,8 @@ const STATE: Record<string, [string, 'good' | 'warn' | 'bad' | 'neutral', string
 const stateOf = (s: string) => STATE[s] ?? [s ? s.toLowerCase().replace(/_/g, ' ') : 'Unknown', 'neutral', ''];
 const statePill = (s: string) => { const [t, tone, help] = stateOf(s); return `<span class="pill ${tone}" title="${esc(help)}">${esc(t)}</span>`; };
 const LIVE = new Set(['BETA_APPROVED', 'IN_BETA_TESTING']);
+/** The public link takes testers while any unexpired build is out to outside testers, not only the newest one. */
+const linkLive = (builds: Build[]) => builds.some((b) => !b.expired && LIVE.has(b.external_state));
 
 type MetricId = 'web_clicks' | 'views' | 'joined' | 'installs' | 'sessions' | 'crashes' | 'feedback';
 const METRICS: { id: MetricId; label: string; help: string; bad?: boolean }[] = [
@@ -172,7 +174,7 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
   const latest = builds.find((b) => !b.expired) ?? builds[0];
   const external = st.groups.filter((g) => !g.internal);
   const linkGroup = external.find((g) => g.link_enabled) ?? external[0];
-  const live = latest ? LIVE.has(latest.external_state) : false;
+  const live = linkLive(builds);
 
   host.innerHTML = `
     ${neverSynced || notConfigured ? '' : summary(ctx, d, prev, latest, linkGroup, live)}
@@ -273,9 +275,15 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
   });
 }
 
-const toPoints = (series: Day[], key: keyof Day, cut: boolean): Point[] => {
+/** Days Apple has not published yet are gaps, not zeros: the sales report arrives the morning after (Pacific). */
+const toPoints = (series: Day[], key: keyof Day, cut: boolean, reportedTo?: string | null): Point[] => {
   const now = new Date();
-  return series.map((s) => { const [y, m, dd] = s.day.split('-').map(Number); const t = new Date(y, m - 1, dd); return { t, v: cut && t > now ? null : Number(s[key] ?? 0) }; });
+  const apple = key === 'downloads' || key === 'redownloads' || key === 'app_updates';
+  return series.map((s) => {
+    const [y, m, dd] = s.day.split('-').map(Number); const t = new Date(y, m - 1, dd);
+    const unpublished = cut && apple && reportedTo != null && s.day > reportedTo;
+    return { t, v: (cut && t > now) || unpublished ? null : Number(s[key] ?? 0) };
+  });
 };
 
 function drawStoreChart(host: HTMLElement, d: Data, prev: Data | null) {
@@ -283,7 +291,7 @@ function drawStoreChart(host: HTMLElement, d: Data, prev: Data | null) {
   const chart = host.querySelector<HTMLElement>('#store-chart')!;
   chart.innerHTML = '';
   const label = STORE.find((m) => m.id === storeMetric)!.label;
-  storeChartOff = lineChart(chart, { cur: toPoints(d.series, storeMetric, true), prev: prev ? toPoints(prev.series, storeMetric, false) : null, bucket: 'day', fmt: num, label });
+  storeChartOff = lineChart(chart, { cur: toPoints(d.series, storeMetric, true, d.sales_latest), prev: prev ? toPoints(prev.series, storeMetric, false) : null, bucket: 'day', fmt: num, label });
   if (!d.series.some((s) => (s[storeMetric] ?? 0) > 0)) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">No ${esc(label.toLowerCase())} in this period</div>`);
 }
 
@@ -380,7 +388,7 @@ export function appAlerts(app: Loaded) {
   const latest = builds.find((b) => !b.expired) ?? builds[0];
   const external = st.groups.filter((g) => !g.internal);
   const link = external.find((g) => g.link_enabled) ?? external[0];
-  return alertsFor(d, app.prev, latest, link, latest ? LIVE.has(latest.external_state) : false);
+  return alertsFor(d, app.prev, latest, link, linkLive(builds));
 }
 
 /** One thing that needs a look: a headline, a line of detail and where to go about it. Text is already escaped. */
