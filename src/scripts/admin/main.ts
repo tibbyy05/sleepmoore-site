@@ -200,9 +200,11 @@ function brief(b: Brief) {
 /** Headline for one number against the period before: "Visitors up 18% on the week before". */
 function trendTitle(noun: string, cur: number | null | undefined, prev: number | null | undefined): Pick<Brief, 'title' | 'tone'> {
   const p = period();
-  if (!S.compare || cur == null || prev == null) return { title: `${p.label}: ${int(cur)} ${noun.toLowerCase()}`, tone: 'flat' };
-  if (prev === 0) return cur > 0 ? { title: `${noun} are new this period: ${int(cur)}, none ${prevName()}`, tone: 'up' } : { title: `No ${noun.toLowerCase()} yet, same as ${prevName()}`, tone: 'flat' };
-  if (cur === 0) return { title: `No ${noun.toLowerCase()} this period, down from ${int(prev)} ${prevName()}`, tone: 'down' };
+  // Lower only the first letter, so names stay capitalised: "clicks from Google".
+  const lower = (n: string) => n.charAt(0).toLowerCase() + n.slice(1);
+  if (!S.compare || cur == null || prev == null) return { title: `${p.label}: ${int(cur)} ${lower(noun)}`, tone: 'flat' };
+  if (prev === 0) return cur > 0 ? { title: `${noun} are new this period: ${int(cur)}, none ${prevName()}`, tone: 'up' } : { title: `No ${lower(noun)} yet, same as ${prevName()}`, tone: 'flat' };
+  if (cur === 0) return { title: `No ${lower(noun)} this period, down from ${int(prev)} ${prevName()}`, tone: 'down' };
   const change = ((cur - prev) / prev) * 100;
   if (Math.abs(change) < 5) return { title: `${noun} steady, about the same as ${prevName()}`, tone: 'flat' };
   const by = Math.abs(change) >= 100 ? `${(cur / prev).toFixed(1).replace(/\.0$/, '')}×` : `${Math.round(Math.abs(change))}%`;

@@ -134,7 +134,7 @@ export async function renderSearch(host: HTMLElement, ctx: AppCtx, force = false
   const fmt = (m: SearchMetric, v: number | null) => (v == null ? '—' : m === 'ctr' ? pct(v) : m === 'position' ? v.toFixed(1) : num(v));
   const latest = d.search_latest ? fmtDate(dayDate(d.search_latest)) : null;
   const rows = d.search_rows ?? {};
-  const tr = ctx.trendTitle('Google clicks', t.clicks, pt.clicks);
+  const tr = ctx.trendTitle('Clicks from Google', t.clicks, pt.clicks);
   const hasData = t.impressions > 0;
 
   host.innerHTML = `
