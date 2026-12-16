@@ -2,7 +2,8 @@
    at a glance", one bar for whatever needs a look, the four numbers that matter, then what people
    listened to and where they came from. */
 import { appAlerts, loadApp, type Alert, type AppCtx, type AppLoaded } from './app-store';
-import { dur, esc, icon, int, pct, soundArt, soundName } from './format';
+import { dur, esc, icon, int, num, pct, soundArt, soundName } from './format';
+import { loadGoogle } from './google';
 
 type Row = Record<string, any> & { key: string };
 type Report = {
@@ -20,11 +21,11 @@ export async function renderHome(host: HTMLElement, ctx: HomeCtx, force = false)
   if (!host.innerHTML) host.innerHTML = skeleton();
   else host.classList.add('loading-veil');
   // The app half is optional: before its tables exist, Home still shows the website.
-  const [r, app] = await Promise.all([ctx.report(force), loadApp(ctx, force).catch(() => null)]).catch((e) => { ctx.handleError(e, host); return [null, null] as const; });
+  const [r, app, g] = await Promise.all([ctx.report(force), loadApp(ctx, force).catch(() => null), loadGoogle(ctx, force).catch(() => null)]).catch((e) => { ctx.handleError(e, host); return [null, null, null] as const; });
   if (!r || !ctx.isCurrent()) return;
   host.classList.remove('loading-veil');
   // An app answer without its usual shape is treated as no app data, never as a blank page.
-  draw(host, ctx, r, app?.data?.state && app.data.totals ? app : null);
+  draw(host, ctx, r, app?.data?.state && app.data.totals ? app : null, g);
 }
 
 function skeleton() {
@@ -32,7 +33,9 @@ function skeleton() {
     <div class="card section-gap"><div class="card-body">${[60, 90].map((w) => `<span class="skel" style="width:${w}%;margin:12px 0"></span>`).join('')}</div></div>`;
 }
 
-function draw(host: HTMLElement, ctx: HomeCtx, r: Report, app: AppLoaded | null) {
+type Google = Awaited<ReturnType<typeof loadGoogle>>;
+
+function draw(host: HTMLElement, ctx: HomeCtx, r: Report, app: AppLoaded | null, g: Google | null) {
   const p = ctx.period();
   const k = r.kpis, kp = r.kpis_prev;
   const cmp = ctx.compare();
@@ -41,9 +44,13 @@ function draw(host: HTMLElement, ctx: HomeCtx, r: Report, app: AppLoaded | null)
 
   // Needs attention: the app's alerts first, then the website's.
   const alerts: Alert[] = app ? appAlerts(app) : [];
-  if (cmp && k.bounce_rate != null && kp.bounce_rate != null && k.bounce_rate - kp.bounce_rate >= 10) {
+  // Rates swing wildly on a handful of visits: only flag a change once both periods have enough.
+  const enough = (k.visits ?? 0) >= 30 && (kp.visits ?? 0) >= 30;
+  if (cmp && enough && k.bounce_rate != null && kp.bounce_rate != null && k.bounce_rate - kp.bounce_rate >= 10) {
     alerts.push({ title: `Bounce rate up ${Math.round(k.bounce_rate - kp.bounce_rate)} points`, detail: `${esc(pct(k.bounce_rate))} of visits left straight away, from ${esc(pct(kp.bounce_rate))}`, action: 'See pages', href: '#pages' });
   }
+  const gErr = g?.state?.errors?.[0];
+  if (gErr) alerts.push({ title: `${gErr.step === 'youtube' ? 'YouTube' : 'Google search'} numbers could not be read`, detail: esc(/sufficient permission/.test(gErr.message) ? 'The dashboard is not allowed to read Search Console yet' : gErr.message.slice(0, 90)), action: 'Open', href: gErr.step === 'youtube' ? '#youtube' : '#search' });
   attnAt = Math.min(attnAt, Math.max(0, alerts.length - 1));
 
   // The four numbers. Played a sound reads "1 of 16": visits that pressed play, of all visits.
@@ -112,5 +119,27 @@ function draw(host: HTMLElement, ctx: HomeCtx, r: Report, app: AppLoaded | null)
       </section>
     </div>`;
 
-  host.querySelector('[data-attn-next]')?.addEventListener('click', () => { attnAt = (attnAt + 1) % alerts.length; draw(host, ctx, r, app); });
+  host.insertAdjacentHTML('beforeend', reachHtml(g));
+  host.querySelector('[data-attn-next]')?.addEventListener('click', () => { attnAt = (attnAt + 1) % alerts.length; draw(host, ctx, r, app, g); });
+}
+
+/** Beyond the website: how often Google showed it and how YouTube is doing, over the same period. */
+function reachHtml(g: Google | null) {
+  if (!g?.state?.synced_at) return '';
+  const t = g.search_totals;
+  const ch = g.yt_now?.channel, before = g.yt_before?.channel;
+  const ytViews = ch && before ? ch.views - before.views : null;
+  const row = (label: string, value: string) => `<div class="home-chan-row"><span>${esc(label)}</span><span class="num">${value}</span></div>`;
+  return `<div class="grid g2 section-gap home-pair">
+    <section class="card home-card">
+      <div class="home-card-head">${icon('google-logo')}<div><h2>Google search</h2><span>${g.search_latest ? 'Google reports about two days behind' : 'Waiting for Search Console'}</span></div></div>
+      <div class="home-chan">${row('Times shown in Google', esc(num(t.impressions)))}${row('Clicks to the site', esc(num(t.clicks)))}${row('Average position', t.position != null ? esc(t.position.toFixed(1)) : '—')}</div>
+      <a class="home-more" href="#search">View Google search${icon('arrow-right')}</a>
+    </section>
+    <section class="card home-card">
+      <div class="home-card-head">${icon('youtube-logo')}<div><h2>YouTube</h2><span>${esc(int(g.state.youtube?.videos?.length ?? 0))} videos</span></div></div>
+      <div class="home-chan">${row('Views this period', ytViews == null ? 'counting' : esc(num(ytViews)))}${row('Views all time', esc(num(ch?.views ?? 0)))}${row('Subscribers', ch?.subscribers != null ? esc(num(ch.subscribers)) : '—')}</div>
+      <a class="home-more" href="#youtube">View YouTube${icon('arrow-right')}</a>
+    </section>
+  </div>`;
 }

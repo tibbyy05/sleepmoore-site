@@ -284,17 +284,18 @@ export async function renderYouTube(host: HTMLElement, ctx: AppCtx, force = fals
 
   chartOff?.();
   const chart = host.querySelector<HTMLElement>('#yt-chart')!;
-  // Daily views are the difference between consecutive snapshots; the first day in range has no
-  // snapshot before it unless tracking started earlier (the series includes the day before).
+  // Daily views are the difference between consecutive snapshots. A snapshot dated D (UTC, taken
+  // early morning and evening) holds the counters at about the end of local day D - 1.
   const snaps = d.yt_series;
   const byDay = new Map<string, number>();
-  for (let i = 1; i < snaps.length; i++) byDay.set(snaps[i].day, Math.max(0, snaps[i].views - snaps[i - 1].views));
+  const dayBefore = (s: string) => { const t = dayDate(s); return ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1)); };
+  for (let i = 1; i < snaps.length; i++) byDay.set(dayBefore(snaps[i].day), Math.max(0, snaps[i].views - snaps[i - 1].views));
   const p = ctx.period();
   const pts: Point[] = [];
   const today = ymd(new Date());
   for (let t = new Date(p.from); t < p.to; t = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1)) {
     const k = ymd(t);
-    pts.push({ t, v: k > today ? null : byDay.has(k) ? byDay.get(k)! : (d.yt_first && k > d.yt_first ? 0 : null) });
+    pts.push({ t, v: k > today ? null : byDay.has(k) ? byDay.get(k)! : (d.yt_first && k >= d.yt_first && k < today ? 0 : null) });
   }
   chartOff = lineChart(chart, { cur: pts, prev: null, bucket: 'day', fmt: num, label: 'YouTube views' });
   if (!byDay.size) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">Daily views appear after the second day of tracking${first ? ` (started ${esc(first)})` : ''}</div>`);

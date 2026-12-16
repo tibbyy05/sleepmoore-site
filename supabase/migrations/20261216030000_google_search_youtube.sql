@@ -126,16 +126,18 @@ begin
           group by dim, key) r
         where n <= 100
         group by dim) g),
-    -- YouTube: the counters at the end of the period and the day before it starts, per video.
+    -- YouTube: snapshots are dated in UTC and taken at 05:27 and 17:27, so the one dated D holds
+    -- the counters at about the end of local day D - 1. Counters at the end of the period and at
+    -- its start, per video:
     'yt_now', (
       select coalesce(jsonb_object_agg(video_id, jsonb_build_object('views', views, 'likes', likes, 'comments', comments, 'subscribers', subscribers, 'day', day)), '{}')
-      from (select distinct on (video_id) * from google.yt_days where day < p_to order by video_id, day desc) y),
+      from (select distinct on (video_id) * from google.yt_days where day <= p_to order by video_id, day desc) y),
     'yt_before', (
       select coalesce(jsonb_object_agg(video_id, jsonb_build_object('views', views, 'likes', likes, 'comments', comments, 'subscribers', subscribers, 'day', day)), '{}')
-      from (select distinct on (video_id) * from google.yt_days where day < p_from order by video_id, day desc) y),
+      from (select distinct on (video_id) * from google.yt_days where day <= p_from order by video_id, day desc) y),
     'yt_series', (
       select coalesce(jsonb_agg(jsonb_build_object('day', day, 'views', views, 'subscribers', subscribers) order by day), '[]')
-      from google.yt_days where video_id = 'channel' and day >= p_from - 1 and day < p_to),
+      from google.yt_days where video_id = 'channel' and day >= p_from and day <= p_to),
     'yt_first', (select min(day) from google.yt_days)
   );
 end $$;
