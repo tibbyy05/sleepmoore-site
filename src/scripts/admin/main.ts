@@ -4,6 +4,7 @@
 import { createClient, type Session } from '@supabase/supabase-js';
 import { renderApp, type AppCtx } from './app-store';
 import { renderSearch, renderYouTube } from './google';
+import { registerAdminWorker, renderPushCard } from './push';
 import { bindTips, lineChart, type Point } from './chart';
 import { globe } from './globe';
 import {
@@ -885,6 +886,7 @@ function renderSettings(host: HTMLElement) {
       <div class="set-row"><div class="txt"><b>Don't count my visits</b><span>Hides your own visits to sleepmoore.app on this browser. Turned on automatically when you sign in here.</span></div>
         <label class="switch"><input type="checkbox" id="no-track" ${noTrack() ? 'checked' : ''}><span class="switch-ui" aria-hidden="true"></span><span class="sr-only">Don't count my visits</span></label></div>
     </div>
+    <div class="card" id="push-card"></div>
     <div class="card"><div class="card-head"><h2>Change password</h2></div>
       <form class="pw-form" id="pw-form" novalidate>
         <div class="field"><label for="pw1">New password</label>${pwBox('pw1')}</div>
@@ -907,6 +909,7 @@ function renderSettings(host: HTMLElement) {
       <p>Bots, crawlers, speed testers and automated browsers are filtered out.</p>
     </div></div>
   </div>`;
+  renderPushCard($('#push-card', host), db, toast);
   $('#sign-out', host).addEventListener('click', async () => { await db.auth.signOut(); location.hash = ''; showLogin(); });
   $<HTMLInputElement>('#no-track', host).addEventListener('change', (e) => {
     try { localStorage.setItem('sm-no-track', (e.target as HTMLInputElement).checked ? '1' : '0'); } catch { /* blocked */ }
@@ -1244,6 +1247,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   showApp(data.session);
 });
 
+registerAdminWorker();
 db.auth.getSession().then(({ data }) => {
   if (linkError) return showLogin(linkError, 'forgot');
   if (recovering && data.session) { $<HTMLInputElement>('#reset-username').value = data.session.user.email ?? ''; return showLogin('', 'reset'); }

@@ -144,6 +144,7 @@ export async function renderSearch(host: HTMLElement, ctx: AppCtx, force = false
       t.position != null ? `average position <b class="num">${esc(t.position.toFixed(1))}</b>` : 'no position yet',
     ] })}
     ${errorCard(d, 'search', 'Search Console')}
+    ${hasData ? `<div class="card section-gap-b" id="gsc-opps"><div class="card-head"><h2>Close to page 1</h2><span class="faint">Last 28 days</span></div><div class="card-body"><span class="skel" style="width:60%"></span><span class="skel" style="width:80%;margin-top:10px"></span></div></div>` : ''}
     <div class="card">
       <div class="kpis app-kpis">${SEARCH.map((m) => `
         <button class="kpi" type="button" aria-pressed="${m.id === searchMetric}" data-search-metric="${m.id}" title="${esc(m.help)}">
@@ -181,7 +182,69 @@ export async function renderSearch(host: HTMLElement, ctx: AppCtx, force = false
     v: !d.search_latest || s.day > d.search_latest ? null : searchMetric === 'ctr' ? ctr(s) ?? 0 : searchMetric === 'position' ? s.position : s[searchMetric],
   }));
   chartOff = lineChart(chart, { cur: pts, prev: null, bucket: 'day', fmt: (v) => fmt(searchMetric, v), label: SEARCH.find((m) => m.id === searchMetric)!.label });
+  const opps = host.querySelector<HTMLElement>('#gsc-opps');
+  if (opps) fillOpportunities(opps, ctx).catch(() => { opps.remove(); });
   if (!hasData) chart.insertAdjacentHTML('beforeend', `<div class="chart-empty">${d.state?.synced_at && !d.state.errors.some((e) => e.step === 'search') ? 'No Google searches showed the site in this period' : 'Waiting for the first Search Console sync'}</div>`);
+}
+
+// ---------- Close to page 1 ----------
+// Searches where a page already shows on page 1 or 2 (position 4 to 20). Each page is fetched from
+// this site and checked for the searched words in its title, headings and text, which gives a
+// concrete next step. A heuristic, not a promise: Google weighs much more than words on the page.
+const STOP = new Set(['a', 'an', 'and', 'app', 'apps', 'are', 'at', 'best', 'can', 'do', 'for', 'free', 'how', 'i', 'in', 'is', 'it', 'me', 'my', 'of', 'on', 'or', 'the', 'to', 'vs', 'what', 'when', 'with', 'you', 'your']);
+let oppCache: { at: number; html: string } | null = null;
+
+async function fillOpportunities(host: HTMLElement, ctx: AppCtx) {
+  if (oppCache && Date.now() - oppCache.at < 600000) { host.querySelector('.card-body')!.innerHTML = oppCache.html; return; }
+  const to = new Date(), from = new Date(to.getFullYear(), to.getMonth(), to.getDate() - 28);
+  const { data, error } = await ctx.db.rpc('admin_google', { p_from: ymd(from), p_to: ymd(new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1)) });
+  if (error) throw error;
+  const pairs = ((data as Data).search_rows as Record<string, { key: string; clicks: number; impressions: number; position: number | null }[]>).pair ?? [];
+  const list = pairs
+    .map((r) => { const [query, page] = r.key.split('\t'); return { ...r, query, page }; })
+    .filter((r) => r.position != null && r.position >= 4 && r.position <= 20 && r.impressions >= 3 && r.page?.startsWith(SITE))
+    .sort((a, b) => b.impressions - a.impressions)
+    .slice(0, 8);
+  let html: string;
+  if (!list.length) {
+    html = ctx.emptyBox('No searches sit between positions 4 and 20 yet. As Google shows the site more, the ones worth working on appear here.', 'magnifying-glass');
+  } else {
+    const pages = new Map<string, Promise<{ title: string; heads: string; text: string } | null>>();
+    const read = (url: string) => {
+      if (!pages.has(url)) pages.set(url, fetch(new URL(url).pathname).then((r) => (r.ok ? r.text() : null)).then((h) => {
+        if (!h) return null;
+        const doc = new DOMParser().parseFromString(h, 'text/html');
+        const txt = (s: string) => Array.from(doc.querySelectorAll(s)).map((n) => n.textContent ?? '').join(' ').toLowerCase();
+        return { title: (doc.title + ' ' + (doc.querySelector('meta[name="description"]')?.getAttribute('content') ?? '')).toLowerCase(), heads: txt('h1,h2,h3'), text: txt('main') || txt('body') };
+      }).catch(() => null));
+      return pages.get(url)!;
+    };
+    const rows = await Promise.all(list.map(async (r) => {
+      const p = await read(r.page);
+      const words = r.query.toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length > 1 && !STOP.has(w));
+      const has = (hay: string) => (w: string) => hay.includes(w.replace(/s$/, ''));
+      let tip = 'Open the page in Search Console to see what else ranks for it.';
+      if (p) {
+        const missText = words.filter((w) => !has(p.text + ' ' + p.heads + ' ' + p.title)(w));
+        const inHeads = words.every(has(p.heads));
+        const inTitle = words.every(has(p.title));
+        if (missText.length) tip = `The page never says “${missText.join(' ')}”. Add a sentence or section that answers “${r.query}”.`;
+        else if (!inTitle && !inHeads) tip = `Put “${r.query}” in the page title or a heading; the words are only in the body now.`;
+        else if (!inHeads) tip = `Add a heading that uses “${r.query}”.`;
+        else if (!inTitle) tip = `Work “${r.query}” into the page title, which is what people see in the results.`;
+        else tip = 'The page already uses these words in its title and headings. Link to it from the home page or a guide to lift it.';
+      }
+      const path = r.page.replace(/^https?:\/\/[^/]+/, '') || '/';
+      return `<div class="opp">
+        <div class="opp-top"><b>“${esc(r.query)}”</b><span class="pill ${r.position! <= 10 ? 'good' : 'neutral'}">${r.position! <= 10 ? 'Page 1' : 'Page 2'} · position ${esc(r.position!.toFixed(1))}</span></div>
+        <div class="faint opp-meta"><a href="${esc(r.page)}" target="_blank" rel="noopener">${esc(path)}</a> · shown ${esc(int(r.impressions))} times · ${esc(int(r.clicks))} ${r.clicks === 1 ? 'click' : 'clicks'}</div>
+        <p class="opp-tip">${icon('arrow-right')}${esc(tip)}</p>
+      </div>`;
+    }));
+    html = `<div class="opps">${rows.join('')}</div><p class="note" style="margin:12px 0 0">${icon('info')} Searches where a page shows at position 4 to 20, most-shown first. Moving into the top 3 is where most clicks happen. Tips come from checking each page’s words, so treat them as a starting point.</p>`;
+  }
+  oppCache = { at: Date.now(), html };
+  if (host.isConnected) host.querySelector('.card-body')!.innerHTML = html;
 }
 
 const toRows = (list?: { key: string; clicks: number; impressions: number; position: number | null }[]): Row[] => (list ?? []).map((r) => ({ ...r }));

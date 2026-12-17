@@ -106,6 +106,9 @@ async function sync() {
       const rows = (await q(['date', dim])).rows ?? [];
       out.search_rows.push(...rows.map((r: Json) => ({ day: r.keys[0], dim, key: r.keys[1], clicks: r.clicks, impressions: r.impressions, position: r.position })));
     }
+    // Which page ranks for which search, for the "close to page 1" list: key is query<TAB>page.
+    const pairs = (await q(['date', 'query', 'page'])).rows ?? [];
+    out.search_rows.push(...pairs.map((r: Json) => ({ day: r.keys[0], dim: 'pair', key: [r.keys[1], r.keys[2]].join('\t'), clicks: r.clicks, impressions: r.impressions, position: r.position })));
     const maps = await step('sitemaps', () => google(`https://www.googleapis.com/webmasters/v3/sites/${site}/sitemaps`));
     out.search = {
       site: SITE,

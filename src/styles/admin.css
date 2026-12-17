@@ -887,3 +887,13 @@ kbd, .delta, .pill, .tabs button, .nav-live, .cc { font-family: var(--font-sans)
 .yt-row b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .yt-row:hover b { text-decoration: underline; }
 @media (max-width: 640px) { .yt-row img { width: 72px; height: 40px; } }
+.push-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.section-gap-b { margin-bottom: 18px; }
+.opps { display: grid; gap: 14px; }
+.opp { display: grid; gap: 4px; padding-bottom: 14px; border-bottom: 1px solid var(--line, rgba(243, 234, 219, .08)); }
+.opp:last-child { border-bottom: 0; padding-bottom: 0; }
+.opp-top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.opp-top b { font-size: 17px; }
+.opp-meta a { color: inherit; }
+.opp-tip { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 0; }
+.opp-tip .i { color: var(--gold); flex: none; margin-top: 3px; }
