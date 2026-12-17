@@ -96,9 +96,15 @@ export async function renderPushCard(host: HTMLElement, db: SupabaseClient, toas
       } else return;
     } catch (err) {
       console.error(err);
-      toast('Could not change alerts. Try again.', true);
+      toast(`Could not change alerts: ${err instanceof Error ? err.message : String(err)}`, true);
     }
-    draw();
+    safeDraw();
   });
-  await draw();
+  // Never leave the card blank: show it at once, and say what went wrong if this device trips.
+  const safeDraw = () => draw().catch((err) => {
+    console.error(err);
+    host.innerHTML = `<div class="card-head"><h2>Phone alerts</h2></div><div class="card-body"><p style="margin:0">Alerts could not be set up on this device (${esc(err instanceof Error ? err.message : String(err))}). Close the app and open it again.</p></div>`;
+  });
+  host.innerHTML = `<div class="card-head"><h2>Phone alerts</h2></div><div class="card-body"><p class="faint" style="margin:0">Checking this device…</p></div>`;
+  await safeDraw();
 }
