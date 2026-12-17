@@ -361,7 +361,7 @@ export const SOUND_PAGES: SoundPage[] = [
     cap: 'Journey sound',
     h1: 'Train sounds for sleep',
     title: 'Train sounds for sleep: a night sleeper carriage | Sleep Moore',
-    description: 'Free train sounds for sleep: a sleeper carriage rocking steadily through the night, the wheels meeting each rail joint. Real recording, with rain on the window if you like.',
+    description: 'Free train sounds for sleeping: a sleeper carriage rocking steadily through the night, the wheels meeting each rail joint. Real recording, with rain on the window if you like.',
     line: 'A sleeper carriage rocking steadily on, the wheels meeting each joint in the rail.',
     chips: ['Real recording', 'Steady rhythm', 'Free'],
     sections: [
@@ -395,7 +395,7 @@ export const SOUND_PAGES: SoundPage[] = [
     tile: 'night',
     tileAlt: 'A cricket on a blade of grass at night, fireflies behind it',
     cap: 'Nature sound',
-    h1: 'Cricket sounds for sleep',
+    h1: 'Cricket sounds for sleeping',
     title: 'Cricket sounds for sleeping: crickets at night | Sleep Moore',
     description: 'Free cricket sounds for sleep: a warm summer night full of crickets, recorded for real. Add a stream or a breeze and set a timer to fade it out. Play it in your browser.',
     line: 'A warm night full of crickets, the window open, the day finally cooling off.',
