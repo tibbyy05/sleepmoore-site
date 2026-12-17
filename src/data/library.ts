@@ -396,7 +396,7 @@ export const SOUND_PAGES: SoundPage[] = [
     tileAlt: 'A cricket on a blade of grass at night, fireflies behind it',
     cap: 'Nature sound',
     h1: 'Cricket sounds for sleep',
-    title: 'Cricket and summer night sounds for sleep: free | Sleep Moore',
+    title: 'Cricket sounds for sleeping: crickets at night | Sleep Moore',
     description: 'Free cricket sounds for sleep: a warm summer night full of crickets, recorded for real. Add a stream or a breeze and set a timer to fade it out. Play it in your browser.',
     line: 'A warm night full of crickets, the window open, the day finally cooling off.',
     chips: ['Real recording', 'Summer night', 'Free'],
@@ -408,7 +408,7 @@ export const SOUND_PAGES: SoundPage[] = [
         ],
       },
       {
-        h: 'Why crickets help',
+        h: 'Why cricket sounds at night help you sleep',
         p: [
           'Crickets sit high in pitch and chirp in a steady pulse, so they cover high sounds like a ticking clock or a whining charger. For many people they are also the sound of summer holidays and sleeping with the window open, which is a good thing to think about while falling asleep.',
           'A field of crickets is also very regular. Each one repeats its call, and hundreds together blur into a soft, shimmering wash. Light sleepers who find rain too heavy often prefer this lighter, airier sound.',
@@ -449,7 +449,7 @@ export const SOUND_PAGES: SoundPage[] = [
           'Water over stone is never quite the same twice, but it never really changes either. That balance, detail without events, is what makes it easy to stop listening to. It also has a wide spread of frequencies, a little like <a href="/sounds/pink-noise/">pink noise</a>, so it covers both low rumbles and higher sounds.',
         ],
       },
-      { h: 'Mixes to try', p: ['Use the faders beside this page, or build these in the app:'], list: ["<b>Mountain stream:</b> water 80%. Bright, quick water over stone.", "<b>Night by the river:</b> water 65%, crickets 30%. A warm night beside the bank.", "<b>Windy valley:</b> water 70%, wind 30%. Cooler and wider."] },
+      { h: 'Mixes to try', p: ['Use the faders beside this page, or build these in the app:'], list: ["<b>Mountain stream:</b> water 80%. Bright, quick water over stone.", "<b>Night by the river:</b> water 65%, crickets 30%. A warm night beside the bank, with <a href=\"/sounds/crickets/\">cricket sounds at night</a> on the far side.", "<b>Windy valley:</b> water 70%, wind 30%. Cooler and wider."] },
       { h: 'How to use it tonight', p: [VOLUME] },
     ],
     faq: [

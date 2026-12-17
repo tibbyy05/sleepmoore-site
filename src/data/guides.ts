@@ -163,6 +163,7 @@ export const GUIDES: Guide[] = [
           '<b><a href="/sounds/pink-noise/">Pink noise</a></b>: equal energy in every octave, about 3 decibels quieter per octave up. Balanced, like steady rain or surf. A good all-rounder.',
           '<b><a href="/sounds/brown-noise/">Brown noise</a></b>: about 6 decibels quieter per octave up. Deep and soft, like a distant waterfall. Best at masking low sounds such as traffic and footsteps.',
           '<b><a href="/sounds/green-noise/">Green noise</a></b>: the middle of the range only, without deep bass or high hiss. Airy, like wind through trees. Not a technical standard.',
+          'Not a colour, but close: <a href="/sounds/fan/">fan noise for sleeping</a> is a steady hum with most of its energy low down, somewhere between pink and brown.',
         ],
       },
       {

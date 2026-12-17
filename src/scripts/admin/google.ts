@@ -200,9 +200,12 @@ async function fillOpportunities(host: HTMLElement, ctx: AppCtx) {
   const { data, error } = await ctx.db.rpc('admin_google', { p_from: ymd(from), p_to: ymd(new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1)) });
   if (error) throw error;
   const pairs = ((data as Data).search_rows as Record<string, { key: string; clicks: number; impressions: number; position: number | null }[]>).pair ?? [];
-  const list = pairs
-    .map((r) => { const [query, page] = r.key.split('\t'); return { ...r, query, page }; })
-    .filter((r) => r.position != null && r.position >= 4 && r.position <= 20 && r.impressions >= 3 && r.page?.startsWith(SITE))
+  const all = pairs.map((r) => { const [query, page] = r.key.split('\t'); return { ...r, query, page }; });
+  // A search the site already holds in the top 3 with another page is not an opportunity.
+  const best = new Map<string, number>();
+  for (const r of all) if (r.position != null) best.set(r.query, Math.min(best.get(r.query) ?? 99, r.position));
+  const list = all
+    .filter((r) => r.position != null && r.position >= 4 && r.position <= 20 && r.impressions >= 3 && r.page?.startsWith(SITE) && (best.get(r.query) ?? 99) >= 4)
     .sort((a, b) => b.impressions - a.impressions)
     .slice(0, 8);
   let html: string;
@@ -219,6 +222,9 @@ async function fillOpportunities(host: HTMLElement, ctx: AppCtx) {
       }).catch(() => null));
       return pages.get(url)!;
     };
+    // Which pages the home page links to already, so the advice does not repeat what is done.
+    const home = await fetch('/').then((x) => (x.ok ? x.text() : '')).catch(() => '');
+    const fromHome = new Set(Array.from(new DOMParser().parseFromString(home, 'text/html').querySelectorAll('a[href^="/"]')).map((a) => a.getAttribute('href')!));
     const rows = await Promise.all(list.map(async (r) => {
       const p = await read(r.page);
       const words = r.query.toLowerCase().split(/[^a-z0-9']+/).filter((w) => w.length > 1 && !STOP.has(w));
@@ -232,7 +238,9 @@ async function fillOpportunities(host: HTMLElement, ctx: AppCtx) {
         else if (!inTitle && !inHeads) tip = `Put “${r.query}” in the page title or a heading; the words are only in the body now.`;
         else if (!inHeads) tip = `Add a heading that uses “${r.query}”.`;
         else if (!inTitle) tip = `Work “${r.query}” into the page title, which is what people see in the results.`;
-        else tip = 'The page already uses these words in its title and headings. Link to it from the home page or a guide to lift it.';
+        else tip = fromHome.has(new URL(r.page).pathname)
+          ? 'The page already uses these words and the home page links to it. A link from a related guide using these words, or a mention on another site, is the next step.'
+          : 'The page already uses these words in its title and headings. Link to it from the home page or a guide to lift it.';
       }
       const path = r.page.replace(/^https?:\/\/[^/]+/, '') || '/';
       return `<div class="opp">
