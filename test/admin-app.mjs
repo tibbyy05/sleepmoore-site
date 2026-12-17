@@ -123,6 +123,10 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
   await page.goto(`${base}/admin/#appstore`, { waitUntil: 'networkidle0' });
   await page.waitForSelector('#appstore .app-kpis', { timeout: 10000 }).catch(() => problems.push(`${size.name}: App section did not render`));
   await new Promise((r) => setTimeout(r, 600));
+  // TestFlight sits in a closed "Beta testing" panel under the App Store numbers; open it like the owner would.
+  if (await page.$eval('[data-beta]', (d) => d.open).catch(() => null) !== false) problems.push(`${size.name}: Beta testing panel should start closed`);
+  await page.click('[data-beta] > summary');
+  await page.waitForFunction(() => document.querySelector('#app-chart svg'), { timeout: 5000 }).catch(() => {});
   // Screenshots load lazily: bring the first into view and wait for it, as a person scrolling would.
   await page.evaluate(() => document.querySelector('.app-shots img')?.scrollIntoView());
   await page.waitForFunction(() => (document.querySelector('.app-shots img')?.naturalWidth ?? 0) > 0, { timeout: 8000 }).catch(() => {});
@@ -159,7 +163,7 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
   if (checks.rating !== '4.7') problems.push(`${size.name}: rating was "${checks.rating}"`);
   if (checks.storeDeltas !== 5) problems.push(`${size.name}: expected 5 arrows on the App Store numbers, got ${checks.storeDeltas}`);
   if (!/^Downloads up \d+% on the week before$/.test(checks.brief)) problems.push(`${size.name}: summary headline was "${checks.brief}"`);
-  if (checks.alerts !== 3) problems.push(`${size.name}: expected 3 summary alerts (the new review, the tester's crash report and the crash count), got ${checks.alerts}`);
+  if (checks.alerts !== 2) problems.push(`${size.name}: expected 2 summary alerts (the new review and the tester's crash report), got ${checks.alerts}`);
   if (checks.deltas !== 8) problems.push(`${size.name}: expected 8 up/down arrows on the numbers, got ${checks.deltas}`);
   if (size.name === 'phone' && checks.buildCard !== 'grid') problems.push(`phone: builds should show as cards, row display is ${checks.buildCard}`);
   // Switching the chart metric must not add duplicate handlers or break the chart.

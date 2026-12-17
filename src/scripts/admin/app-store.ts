@@ -128,6 +128,8 @@ let metric: MetricId = 'joined';
 let storeMetric: StoreId = 'downloads';
 let storeChartOff: (() => void) | null = null;
 let syncing = false;
+/** TestFlight is folded away now the app is on the App Store; remembered while the page is open. */
+let betaOpen = false;
 // One click handler and one chart at a time, however often the section is redrawn.
 let bound: { host: HTMLElement; fn: (e: Event) => void } | null = null;
 let chartOff: (() => void) | null = null;
@@ -182,13 +184,17 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
   const live = linkLive(builds);
 
   host.innerHTML = `
-    ${neverSynced || notConfigured ? '' : summary(ctx, d, prev, latest, linkGroup, live)}
+    ${neverSynced || notConfigured ? '' : summary(ctx, d, prev)}
     ${neverSynced || notConfigured ? setupCard(ctx, notConfigured) : ''}
     ${neverSynced || notConfigured || !d.reviews ? '' : storeHtml(ctx, d, prev, loaded.find)}
     ${!neverSynced && !notConfigured && st.errors.length ? `<div class="card app-alert"><div class="card-body">${icon('warning-circle')}<div><b>The last sync could not read everything.</b><ul>${st.errors.slice(0, 5).map((e) => `<li><span class="muted">${esc(e.step)}:</span> ${esc(e.message)}</li>`).join('')}</ul></div></div></div>` : ''}
 
-    <h2 class="app-part">${icon('package')}TestFlight <span class="faint">test versions</span></h2>
-    <div class="grid g3 app-top">
+    <div class="section-gap">${ctx.card('Sync', syncHtml(d), { end: `<button class="btn btn-sm" type="button" data-app-sync ${syncing ? 'disabled' : ''}>${icon('arrows-clockwise')}${syncing ? 'Syncing' : 'Sync now'}</button>` })}</div>
+
+    <details class="card section-gap beta" data-beta ${betaOpen ? 'open' : ''}>
+    <summary class="beta-sum">${icon('package')}<span><b>Beta testing</b> <span class="faint">TestFlight · ${esc(int(st.groups.reduce((a, g) => a + (g.testers?.total ?? 0), 0)))} testers${d.feedback_total ? ` · ${esc(int(d.feedback_total))} feedback` : ''}</span></span>${icon('caret-down')}</summary>
+    <div class="beta-body">
+    <div class="grid g2 app-top">
       ${ctx.card('Beta status', latest ? `
         <div class="app-status">
           <div class="app-status-main">${icon('apple-logo')}<div><b>${esc(st.app?.name ?? 'Sleep Moore')} ${esc(latest.version)} <span class="muted">(${esc(latest.number)})</span></b><span class="faint">Uploaded ${esc(fmtDate(new Date(latest.uploaded)))}</span></div></div>
@@ -198,7 +204,6 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
           <p class="note">${icon('info')} ${esc(stateOf(latest.external_state)[2] || 'Status from App Store Connect.')}</p>
         </div>` : ctx.emptyBox('No builds yet.', 'package'))}
       ${ctx.card('Public link', linkGroup ? linkHtml(linkGroup, live) : ctx.emptyBox('No outside testing group yet.', 'link'))}
-      ${ctx.card('Sync', syncHtml(d), { end: `<button class="btn btn-sm" type="button" data-app-sync ${syncing ? 'disabled' : ''}>${icon('arrows-clockwise')}${syncing ? 'Syncing' : 'Sync now'}</button>` })}
     </div>
 
     <div class="card section-gap">
@@ -222,7 +227,10 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
 
     <div class="section-gap">${ctx.card('Builds', buildTable(builds, d, ctx), { end: ctx.exportBtn('app-builds', buildRows(builds, d), BUILD_COLS) })}</div>
 
-    <div class="section-gap">${ctx.card('Tester feedback', feedbackHtml(d.feedback, ctx), { sub: d.feedback_total ? `${int(d.feedback_total)} in total` : '', end: `<a class="btn btn-sm btn-ghost app-asc" href="${ASC}" target="_blank" rel="noopener">${icon('arrow-up-right')}App Store Connect</a>` })}</div>`;
+    <div class="section-gap">${ctx.card('Tester feedback', feedbackHtml(d.feedback, ctx), { sub: d.feedback_total ? `${int(d.feedback_total)} in total` : '', end: `<a class="btn btn-sm btn-ghost app-asc" href="${ASC}" target="_blank" rel="noopener">${icon('arrow-up-right')}App Store Connect</a>` })}</div>
+    </div>
+    </details>`;
+  host.querySelector('[data-beta]')?.addEventListener('toggle', (e) => { betaOpen = (e.currentTarget as HTMLDetailsElement).open; });
 
   drawChart(host, d, prev);
   if (host.querySelector('#store-chart')) drawStoreChart(host, d, prev);
@@ -399,19 +407,13 @@ const rate = (t: Data['totals']) => (t.views ? ((t.joined ?? 0) / t.views) * 100
 /** The strip at the top: are installs up or down, the numbers behind it, and anything that needs a look. */
 /** What needs a look on the app side; Home shows these too. */
 export function appAlerts(app: Loaded) {
-  const d = app.data, st = d.state;
-  const builds = [...st.builds].sort((a, b) => b.uploaded.localeCompare(a.uploaded));
-  const latest = builds.find((b) => !b.expired) ?? builds[0];
-  const external = st.groups.filter((g) => !g.internal);
-  const link = external.find((g) => g.link_enabled) ?? external[0];
-  return alertsFor(d, app.prev, latest, link, linkLive(builds));
+  return alertsFor(app.data);
 }
 
 /** One thing that needs a look: a headline, a line of detail and where to go about it. Text is already escaped. */
 export type Alert = { title: string; detail: string; action: string; href: string; external?: boolean };
 
-function alertsFor(d: Data, prev: Data | null, latest: Build | undefined, link: Group | undefined, live: boolean): Alert[] {
-  const t = d.totals, pt = prev?.totals;
+function alertsFor(d: Data): Alert[] {
   const alerts: Alert[] = [];
   // A new App Store review (lowest rating first) comes first: it is public and worth a reply.
   const fresh = (d.reviews ?? []).filter((r) => !r.reply && Date.now() - new Date(r.created_at).getTime() < 7 * 86400000)
@@ -426,21 +428,17 @@ function alertsFor(d: Data, prev: Data | null, latest: Build | undefined, link: 
   // A tester's own crash report comes next: it says what they were doing.
   const crash = d.feedback.find((f) => f.kind === 'crash' && Date.now() - new Date(f.created_at).getTime() < 7 * 86400000);
   if (crash) alerts.push({ title: `Tester reported a crash${crash.build ? ` on build ${esc(crash.build)}` : ''}`, detail: crash.comment ? `“${esc(crash.comment.slice(0, 90))}${crash.comment.length > 90 ? '…' : ''}”` : esc([crash.device, crash.os && `iOS ${crash.os}`].filter(Boolean).join(' · ') || 'No comment'), action: 'Review report', href: '#appstore' });
-  if ((t.crashes ?? 0) > 0 && (!pt || (t.crashes ?? 0) > (pt.crashes ?? 0))) alerts.push({ title: `${int(t.crashes)} app crash${t.crashes === 1 ? '' : 'es'} this period`, detail: pt ? `Up from ${int(pt.crashes ?? 0)} the period before` : 'Recorded by TestFlight', action: 'See crashes', href: ASC, external: true });
-  if (latest && !latest.expired) {
-    const days = Math.ceil((new Date(latest.expires).getTime() - Date.now()) / 86400000);
-    if (days <= 14) alerts.push({ title: `Build ${esc(latest.version)} (${esc(latest.number)}) stops working ${days <= 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}`, detail: 'Upload a new build so testers can keep using the app', action: 'Open TestFlight', href: '#appstore' });
-  }
-  if (link?.link_enabled && !live) alerts.push({ title: 'Public link is waiting for Apple', detail: 'People who open it are told the beta is not accepting testers yet', action: 'Check status', href: '#appstore' });
-  if (d.runs[0]?.ok === false) alerts.push({ title: 'App Store sync failed', detail: esc((d.runs[0].error || 'The last sync could not read App Store Connect').slice(0, 90)), action: 'Open TestFlight', href: '#appstore' });
+  // TestFlight counts, build expiry and the public link no longer raise alerts: the App Store is
+  // what matters now (owner, 2026-12-17). A tester's own crash report above still does.
+  if (d.runs[0]?.ok === false) alerts.push({ title: 'App Store sync failed', detail: esc((d.runs[0].error || 'The last sync could not read App Store Connect').slice(0, 90)), action: 'Open App Store', href: '#appstore' });
   return alerts;
 }
 
-function summary(ctx: AppCtx, d: Data, prev: Data | null, latest: Build | undefined, link: Group | undefined, live: boolean) {
+function summary(ctx: AppCtx, d: Data, prev: Data | null) {
   const t = d.totals, pt = prev?.totals;
   const dl = (id: MetricId, bad = false) => (pt ? ' ' + ctx.delta(t[id], pt[id], bad) : '');
   const plural = (n: number | null | undefined, one: string, many: string) => `<b class="num">${esc(int(n ?? 0))}</b> ${(n ?? 0) === 1 ? one : many}`;
-  const alerts = alertsFor(d, prev, latest, link, live).map((a) => a.title);
+  const alerts = alertsFor(d).map((a) => a.title);
   if (d.reviews && d.sales_latest) {
     return ctx.brief({
       ...ctx.trendTitle('Downloads', t.downloads, pt ? pt.downloads : null),
@@ -448,7 +446,6 @@ function summary(ctx: AppCtx, d: Data, prev: Data | null, latest: Build | undefi
         `${plural(t.downloads, 'download', 'downloads')}${pt ? ' ' + ctx.delta(t.downloads, pt.downloads) : ''}`,
         `${plural(t.store_clicks, 'website tap', 'website taps')}`,
         `${plural(t.reviews, 'review', 'reviews')}`,
-        `${plural(t.crashes, 'test crash', 'test crashes')}${dl('crashes', true)}`,
       ],
       alerts,
     });

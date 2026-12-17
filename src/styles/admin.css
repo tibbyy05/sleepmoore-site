@@ -927,3 +927,13 @@ kbd, .delta, .pill, .tabs button, .nav-live, .cc { font-family: var(--font-sans)
 .opp-meta a { color: inherit; }
 .opp-tip { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 0; }
 .opp-tip .i { color: var(--gold); flex: none; margin-top: 3px; }
+/* App page: TestFlight folded into one closed panel under the App Store numbers */
+.beta { padding: 0; overflow: hidden; }
+.beta-sum { display: flex; align-items: center; gap: 12px; padding: 16px 20px; cursor: pointer; list-style: none; min-height: 56px; }
+.beta-sum::-webkit-details-marker { display: none; }
+.beta-sum > span { flex: 1; }
+.beta-sum > .i:last-child { transition: transform .2s; color: var(--text-2); }
+.beta[open] > .beta-sum > .i:last-child { transform: rotate(180deg); }
+.beta-sum > .i:first-child { color: var(--gold); }
+.beta-body { padding: 0 16px 16px; }
+@media (prefers-reduced-motion: reduce) { .beta-sum > .i:last-child { transition: none; } }
