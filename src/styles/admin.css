@@ -540,6 +540,36 @@ code { font-size: 14.5px; padding: 1px 5px; border-radius: 5px; background: var(
 .store-reply { padding: 8px 12px; border-radius: 10px; background: var(--panel-2); font-size: 15.5px !important; }
 @media (max-width: 1100px) { .store-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .store-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* How people find the app */
+.find-verdict { margin: 0 0 14px; font-size: 16.5px; line-height: 1.45; }
+.find-path { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; padding: 12px 14px; border-radius: 12px; background: var(--panel-2); }
+.find-path > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.find-path .num { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.find-path .faint { font-size: 13px; line-height: 1.3; }
+.find-path > .i { flex: none; width: 16px; height: 16px; color: var(--faint); }
+.find-sources .fstep-top > .i { width: 17px; height: 17px; color: var(--gold); align-self: center; }
+.find-ranks { display: grid; }
+.find-rank { display: grid; grid-template-columns: minmax(0, 1.2fr) 112px minmax(0, 1fr); grid-template-areas: 'kw rk mv' 'who who who'; column-gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.find-rank:first-child { border-top: 0; }
+.find-rank .kw { grid-area: kw; font-weight: 700; }
+.find-rank .rk { grid-area: rk; font-weight: 800; color: var(--gold); font-variant-numeric: tabular-nums; }
+.find-rank.none .rk { color: var(--faint); font-weight: 600; font-size: 14px; }
+.find-rank .mv { grid-area: mv; font-size: 13.5px; text-align: right; }
+.find-rank .mv .up { color: var(--good); }
+.find-rank .mv .down { color: var(--bad); }
+.find-rank .who { grid-area: who; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.find-head, .find-ref { display: grid; grid-template-columns: minmax(0, 1fr) 90px 80px; gap: 10px; align-items: baseline; }
+.find-head { padding-bottom: 6px; font-size: 13px; color: var(--faint); font-weight: 700; }
+.find-head span:not(:first-child), .find-ref > :not(:first-child) { text-align: right; }
+.find-ref { padding: 8px 0; border-top: 1px solid var(--line); }
+.find-ref > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) {
+  .find-path { flex-wrap: wrap; }
+  .find-path > div { flex-basis: 40%; }
+  .find-path > .i { display: none; }
+  .find-rank { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'kw rk' 'mv mv' 'who who'; }
+  .find-rank .mv { text-align: left; }
+}
 .btn.is-spinning .i { animation: app-spin 1s linear infinite; }
 @keyframes app-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .btn.is-spinning .i { animation: none; } }

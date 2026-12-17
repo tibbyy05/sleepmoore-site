@@ -5,6 +5,7 @@
    daily usage, builds, testers (counts only) and tester feedback with its screenshots. */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { lineChart, type Point } from './chart';
+import { findHtml, type Discovery } from './app-store-find';
 import { ago, countryName, esc, fmtDate, fmtTime, icon, int, num, pct } from './format';
 
 type Row = Record<string, any> & { key: string };
@@ -119,7 +120,8 @@ const STORE: { id: StoreId; label: string; help: string }[] = [
 const STORE_NOTE = 'Apple publishes downloads once a day, the morning after (Pacific time).';
 
 // The period before has the same length and ends where this one starts; only its totals and series are used.
-type Loaded = { data: Data; prev: Data | null };
+// `find` is how people found the app (null before its migration).
+type Loaded = { data: Data; prev: Data | null; find: Discovery | null };
 export type AppLoaded = Loaded;
 let cache: { key: string; at: number; data: Loaded } | null = null;
 let metric: MetricId = 'joined';
@@ -138,9 +140,12 @@ export async function loadApp(ctx: AppCtx, force: boolean) {
   const days = Math.round((p.to.getTime() - p.from.getTime()) / 86400000);
   const prevFrom = new Date(p.from.getFullYear(), p.from.getMonth(), p.from.getDate() - days);
   const call = (from: Date, to: Date) => ctx.db.rpc('admin_appstore', { p_from: from.toISOString(), p_to: to.toISOString(), p_tz: ctx.tz });
-  const [cur, prev] = await Promise.all([call(p.from, p.to), compare ? call(prevFrom, p.from) : null]);
+  const [cur, prev, find] = await Promise.all([
+    call(p.from, p.to), compare ? call(prevFrom, p.from) : null,
+    ctx.db.rpc('admin_appstore_discovery', { p_from: p.from.toISOString(), p_to: p.to.toISOString(), p_tz: ctx.tz }),
+  ]);
   if (cur.error) throw cur.error;
-  cache = { key, at: Date.now(), data: { data: cur.data as Data, prev: prev && !prev.error ? (prev.data as Data) : null } };
+  cache = { key, at: Date.now(), data: { data: cur.data as Data, prev: prev && !prev.error ? (prev.data as Data) : null, find: find.error ? null : (find.data as Discovery) } };
   return cache.data;
 }
 
@@ -179,7 +184,7 @@ function draw(host: HTMLElement, ctx: AppCtx, loaded: Loaded) {
   host.innerHTML = `
     ${neverSynced || notConfigured ? '' : summary(ctx, d, prev, latest, linkGroup, live)}
     ${neverSynced || notConfigured ? setupCard(ctx, notConfigured) : ''}
-    ${neverSynced || notConfigured || !d.reviews ? '' : storeHtml(ctx, d, prev)}
+    ${neverSynced || notConfigured || !d.reviews ? '' : storeHtml(ctx, d, prev, loaded.find)}
     ${!neverSynced && !notConfigured && st.errors.length ? `<div class="card app-alert"><div class="card-body">${icon('warning-circle')}<div><b>The last sync could not read everything.</b><ul>${st.errors.slice(0, 5).map((e) => `<li><span class="muted">${esc(e.step)}:</span> ${esc(e.message)}</li>`).join('')}</ul></div></div></div>` : ''}
 
     <h2 class="app-part">${icon('package')}TestFlight <span class="faint">test versions</span></h2>
@@ -298,7 +303,7 @@ function drawStoreChart(host: HTMLElement, d: Data, prev: Data | null) {
 /** Stars as icons: filled up to the rating, rounded to the nearest half star shown as filled. */
 const stars = (n: number) => `<span class="stars" role="img" aria-label="${esc(String(n))} out of 5 stars">${[1, 2, 3, 4, 5].map((i) => icon(i <= Math.round(n) ? 'star-fill' : 'star')).join('')}</span>`;
 
-function storeHtml(ctx: AppCtx, d: Data, prev: Data | null) {
+function storeHtml(ctx: AppCtx, d: Data, prev: Data | null, find: Discovery | null) {
   const t = d.totals, pt = prev?.totals;
   const r = d.state.ratings;
   const reviews = d.reviews ?? [];
@@ -324,9 +329,10 @@ function storeHtml(ctx: AppCtx, d: Data, prev: Data | null) {
       <p class="note" style="padding:0 18px 14px;margin:0">${icon('info')} <span id="store-help">${esc(STORE.find((m) => m.id === storeMetric)!.help)} ${storeMetric === 'store_clicks' || storeMetric === 'reviews' ? '' : esc(STORE_NOTE)}</span>${latest ? ` <span class="faint">Latest day in: ${esc(latest)}. ${esc(int(d.downloads_total ?? 0))} downloads since launch.</span>` : ''}</p>
       ${salesErr ? `<p class="note app-err" style="padding:0 18px 14px;margin:0">${icon('warning')} Downloads could not be read: ${esc(salesErr.message)}</p>` : ''}
     </div>
-    <div class="grid g2 section-gap store-pair">
+    ${findHtml(ctx, find)}
+    <div class="${find ? 'section-gap' : 'grid g2 section-gap store-pair'}">
       ${ctx.card('Reviews', reviewsHtml(reviews, ctx), { sub: d.reviews_total ? `${int(d.reviews_total)} in total` : '', end: `<a class="btn btn-sm btn-ghost app-asc" href="${ASC_REVIEWS}" target="_blank" rel="noopener">${icon('arrow-up-right')}Reply in App Store Connect</a>` })}
-      ${ctx.card('Countries', countriesHtml(d.countries ?? [], ctx), { sub: ctx.period().label })}
+      ${find ? '' : ctx.card('Countries', countriesHtml(d.countries ?? [], ctx), { sub: ctx.period().label })}
     </div>`;
 }
 

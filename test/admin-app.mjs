@@ -20,6 +20,26 @@ const series = Array.from({ length: 30 }, (_, i) => {
     store_clicks: k * 5, downloads: k * 7 + (n < 14 ? 3 : 0), redownloads: k, app_updates: n === 10 ? 20 : 0, reviews: n === 1 || n === 12 ? 1 : 0 };
 });
 const sum = (k) => series.reduce((a, s) => a + s[k], 0);
+// How people find the app: Apple's sources, referrers and tags, keyword ranks, countries since launch.
+const discovery = {
+  state: { requested_at: day(20), reports: ['App Store Discovery and Engagement Standard'], message: '' }, latest: day(2), first: day(20), instances: 40,
+  sources: [
+    { source_type: 'App Store search', impressions: 1840, page_views: 210, get_taps: 64, downloads: 58, all_downloads: 61 },
+    { source_type: 'Web referrer', impressions: null, page_views: 74, get_taps: 30, downloads: 27, all_downloads: 27 },
+    { source_type: 'App referrer', impressions: null, page_views: 41, get_taps: 12, downloads: 11, all_downloads: 12 },
+    { source_type: 'App Store browse', impressions: 960, page_views: 35, get_taps: 6, downloads: 5, all_downloads: 5 },
+  ],
+  referrers: [{ source_type: 'Web referrer', source_info: 'sleepmoore.app', downloads: 24, page_views: 66 }, { source_type: 'App referrer', source_info: 'YouTube', downloads: 9, page_views: 33 }],
+  campaigns: [{ campaign: 'website', downloads: 21, page_views: 58 }, { campaign: 'youtube-ocean', downloads: 6, page_views: 19 }],
+  countries_all: [{ territory: 'US', downloads: 74 }, { territory: 'GB', downloads: 12 }, { territory: 'SN', downloads: 1 }],
+  ranks_day: day(0),
+  ranks: [
+    { keyword: 'sleep moore', country: 'us', rank: 1, total: 200, top: ['Sleep Moore: Sound Worlds', 'Hatch Sleep'], week_ago: 1, best: 1 },
+    { keyword: 'rain sounds', country: 'us', rank: 38, total: 200, top: ['Rain Rain Sleep Sounds'], week_ago: 52, best: 38 },
+    { keyword: 'white noise', country: 'us', rank: 141, total: 200, top: ['White Noise Lite'], week_ago: 120, best: 120 },
+    { keyword: 'sleep sounds', country: 'us', rank: null, total: 200, top: ['White Noise Deep Sleep Sounds'], week_ago: null, best: null },
+  ],
+};
 const fixture = {
   state: {
     synced_at: new Date(Date.now() - 42 * 60000).toISOString(), ok: true, errors: [],
@@ -90,6 +110,7 @@ for (const size of [{ name: 'desktop', vp: { width: 1440, height: 1000 } }, { na
     if (!url.startsWith(SUPA)) return req.continue();
     const json = (body, status = 200) => req.respond({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
     if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    if (url.includes('/rpc/admin_appstore_discovery')) return json(discovery);
     if (url.includes('/rpc/admin_appstore')) return json(new Date(JSON.parse(req.postData() || '{}').p_to).getTime() < Date.now() - 86400000 ? before : fixture);
     if (url.includes('/rpc/admin_live')) return json({ now: 0, pages: [], minutes: [], feed: [] });
     if (req.method() === 'POST' && url.includes('/storage/v1/object/sign/appstore-feedback')) return json(fixture.feedback.flatMap((f) => f.images.map((i) => i.path)).map((p) => ({ path: p, signedURL: `/object/sign/appstore-feedback/${p}?token=t`, error: null })));

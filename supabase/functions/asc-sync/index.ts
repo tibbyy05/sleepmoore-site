@@ -13,10 +13,17 @@
 //   ASC_VENDOR_NUMBER optional; the vendor number on Payments and Financial Reports (AI-GENDA LLC, 95305652 by default)
 //   ASC_SALES_KEY_ID / ASC_SALES_PRIVATE_KEY  optional; a second key with the Sales or Finance role, used
 //                    only for the daily sales reports when the main key's role cannot read them
+//   ASC_ADMIN_KEY_ID / ASC_ADMIN_PRIVATE_KEY  optional; an Admin key, used only to ask Apple for the
+//                    analytics reports the first time (only Admin may). Revoke it once the reports exist.
 //
 // App Store side: customer reviews (no reviewer names stored), daily Sales Summary reports (downloads,
 // redownloads, updates per country; each day fetched once, Apple publishes it the next morning Pacific
 // time) and star ratings per storefront from the public iTunes lookup.
+//
+// How people find the app: Apple's Analytics Reports (App Store Discovery and Engagement, App Store
+// Downloads; Standard and Detailed), asked for once and then read one daily instance at a time, and a
+// daily keyword rank check against Apple's public search API. Both run after the main save, so a slow
+// report download never costs the rest of the sync.
 //
 // Testers are counted, never stored by name or email. Feedback screenshots are copied into the private
 // `appstore-feedback` bucket because Apple's image links expire.
@@ -56,15 +63,17 @@ const reply = (req: Request, status: number, body: Json) =>
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64urlText = (s: string) => b64url(new TextEncoder().encode(s));
 const cached = new Map<string, { token: string; exp: number }>();
-type KeyName = 'main' | 'sales';
-const hasSalesKey = () => !!(Deno.env.get('ASC_SALES_KEY_ID') && Deno.env.get('ASC_SALES_PRIVATE_KEY'));
+type KeyName = 'main' | 'sales' | 'admin';
+const PREFIX: Record<KeyName, string> = { main: 'ASC_', sales: 'ASC_SALES_', admin: 'ASC_ADMIN_' };
+const hasKey = (k: KeyName) => !!(Deno.env.get(PREFIX[k] + 'KEY_ID') && Deno.env.get(PREFIX[k] + 'PRIVATE_KEY'));
+const hasSalesKey = () => hasKey('sales');
 
 async function appleToken(which: KeyName = 'main') {
-  if (which === 'sales' && !hasSalesKey()) which = 'main';
+  if (which !== 'main' && !hasKey(which)) which = 'main';
   const now = Math.floor(Date.now() / 1000);
   const hit = cached.get(which);
   if (hit && hit.exp - 60 > now) return hit.token;
-  const prefix = which === 'sales' ? 'ASC_SALES_' : 'ASC_';
+  const prefix = PREFIX[which];
   const keyId = Deno.env.get(prefix + 'KEY_ID')!, issuer = Deno.env.get('ASC_ISSUER_ID')!;
   const pem = (Deno.env.get(prefix + 'PRIVATE_KEY') ?? '').replace(/\\n/g, '\n');
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')), (c) => c.charCodeAt(0));
@@ -104,6 +113,19 @@ async function appleRes(pathOrUrl: string, which: KeyName = 'main'): Promise<Res
     try { detail = (await res.json()).errors?.[0]?.detail ?? detail; } catch { /* not JSON */ }
     throw new AppleError(res.status, `${res.status} ${detail}`.slice(0, 300));
   }
+}
+
+/** POST JSON to Apple (only used to ask for analytics reports). */
+async function applePost(path: string, body: Json, which: KeyName = 'main'): Promise<Json> {
+  calls++;
+  const res = await fetch(API + path, {
+    method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(20000),
+    headers: { Authorization: `Bearer ${await appleToken(which)}`, 'Content-Type': 'application/json' },
+  });
+  if (res.ok) return res.json();
+  let detail = res.statusText;
+  try { detail = (await res.json()).errors?.[0]?.detail ?? detail; } catch { /* not JSON */ }
+  throw new AppleError(res.status, `${res.status} ${detail}`.slice(0, 300));
 }
 
 /** Follows `links.next` up to a page cap. */
@@ -322,6 +344,166 @@ async function sync(known: Set<string>, salesDays: string[]) {
   return { ok: errors.length === 0, app: app ?? undefined, groups, builds, points, feedback, reviews, ratings, sales, errors };
 }
 
+// ---------- How people find the app ----------
+// Apple's report names; Standard covers everyone, Detailed adds the referrer and our campaign tag.
+const REPORTS: { re: RegExp; report: 'engagement' | 'downloads' }[] = [
+  { re: /^App Store Discovery and Engagement (Standard|Detailed)$/i, report: 'engagement' },
+  { re: /^App (Store )?Downloads (Standard|Detailed)$/i, report: 'downloads' },
+];
+// What people might type to find a sleep sounds app, checked once a day in the US store.
+const KEYWORDS = [
+  'sleep moore', 'sleep sounds', 'rain sounds', 'white noise', 'brown noise', 'pink noise', 'ocean sounds', 'sleep sounds app',
+  'nature sounds', 'fan noise', 'thunder sounds', 'fireplace sounds', 'sleep stories', 'sleep meditation', 'bedtime stories',
+  'sound mixer', 'relaxing sounds', 'insomnia',
+];
+const DISCOVERY_BUDGET_MS = 45000; // the scheduler waits 120 s in all
+type ReportKind = 'engagement' | 'downloads';
+
+async function discover(begin: Json) {
+  const started = Date.now();
+  const done = new Set<string>(begin.done ?? []);
+  const prev: Json = begin.analytics ?? {};
+  const analytics: Json = { ...prev, at: new Date().toISOString(), message: '' };
+  const instances: Json[] = [];
+
+  try {
+    // Which key may read analytics: the first of main, sales, admin that Apple does not refuse.
+    const keys = (['main', 'sales', 'admin'] as KeyName[]).filter((k) => k === 'main' || hasKey(k));
+    let which: KeyName | null = null;
+    let requests: Json[] = [];
+    for (const k of keys) {
+      try {
+        requests = (await allAs(`/v1/apps/${APP_ID}/analyticsReportRequests?limit=50`, k, 2)).data;
+        which = k;
+        break;
+      } catch (e) {
+        if (!(e instanceof AppleError && e.status === 403)) throw e;
+      }
+    }
+    if (!which) throw new Error('No API key may read analytics reports. They need the Admin or Sales and Reports role.');
+    analytics.key = which;
+    const live = requests.filter((r) => !r.attributes?.stoppedDueToInactivity);
+    // An ongoing request for every day from now on, and one snapshot for the days before it.
+    // Only an Admin key may ask, and only this once.
+    for (const access of ['ONGOING', 'ONE_TIME_SNAPSHOT']) {
+      if (requests.some((r) => r.attributes?.accessType === access && (access === 'ONE_TIME_SNAPSHOT' || !r.attributes?.stoppedDueToInactivity))) continue;
+      let made: Json;
+      try {
+        made = await applePost('/v1/analyticsReportRequests', {
+          data: { type: 'analyticsReportRequests', attributes: { accessType: access }, relationships: { app: { data: { type: 'apps', id: APP_ID } } } },
+        }, hasKey('admin') ? 'admin' : which);
+      } catch (e) {
+        if (e instanceof AppleError && e.status === 403) {
+          throw new Error('Apple only lets an Admin key switch these reports on. Add an Admin key once (ASC_ADMIN_KEY_ID and ASC_ADMIN_PRIVATE_KEY); after that the current keys can read them.');
+        }
+        throw e;
+      }
+      live.push(made.data);
+      analytics.requested_at = new Date().toISOString();
+    }
+    analytics.requests = live.map((r) => ({ id: r.id, access: r.attributes?.accessType }));
+
+    // The reports we want under each request, then each daily instance not read yet, newest first.
+    const wanted: { id: string; name: string; report: ReportKind; detail: boolean }[] = [];
+    for (const r of live) {
+      const { data } = await allAs(`/v1/analyticsReportRequests/${r.id}/reports?limit=200`, which, 5);
+      for (const rep of data) {
+        const name = rep.attributes?.name ?? '';
+        const hit = REPORTS.find((x) => x.re.test(name));
+        if (hit) wanted.push({ id: rep.id, name, report: hit.report, detail: /Detailed$/i.test(name) });
+      }
+    }
+    analytics.reports = [...new Set(wanted.map((w) => w.name))];
+    if (!wanted.length) analytics.message = 'Apple has not built the reports yet. They usually appear a day or two after the first request.';
+
+    const todo: { id: string; day: string; report: ReportKind; detail: boolean }[] = [];
+    for (const w of wanted) {
+      const { data } = await allAs(`/v1/analyticsReports/${w.id}/instances?filter[granularity]=DAILY&limit=200`, which, 5);
+      for (const inst of data) if (!done.has(inst.id)) todo.push({ id: inst.id, day: inst.attributes?.processingDate ?? '', report: w.report, detail: w.detail });
+    }
+    // Oldest first, so a newer instance for the same day (a correction) is saved last and wins.
+    todo.sort((a, b) => a.day.localeCompare(b.day));
+    analytics.waiting = todo.length;
+
+    for (const t of todo) {
+      if (Date.now() - started > DISCOVERY_BUDGET_MS) break;
+      const { data: segs } = await allAs(`/v1/analyticsReportInstances/${t.id}/segments?limit=50`, which, 2);
+      const rows: Json[] = [];
+      for (const seg of segs) rows.push(...parseReport(await download(seg.attributes?.url), t.report));
+      instances.push({ id: t.id, report: t.report, detail: t.detail, day: t.day, rows });
+      analytics.waiting--;
+    }
+  } catch (e) {
+    analytics.message = e instanceof AppleError && e.status === 403
+      ? `Apple refused to share the analytics reports with the ${analytics.key ?? 'main'} key. It needs the Admin or Sales and Reports role.`
+      : (e instanceof AppleError ? `Apple: ${e.message}` : e instanceof Error ? e.message : String(e)).slice(0, 400);
+  }
+
+  // Keyword ranks, once a day (Pacific): our place in Apple's first 200 search results.
+  const ranks: Json[] = [];
+  if (!begin.ranked_today) {
+    const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+    for (const keyword of KEYWORDS) {
+      try {
+        const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(keyword)}&country=us&entity=software&limit=200`, { signal: AbortSignal.timeout(10000) });
+        if (res.ok) {
+          const list: Json[] = (await res.json()).results ?? [];
+          const at = list.findIndex((a) => String(a.trackId) === APP_ID);
+          ranks.push({ day, keyword, country: 'us', rank: at < 0 ? null : at + 1, total: list.length, top: list.slice(0, 3).map((a) => a.trackName) });
+        }
+      } catch { /* one keyword missing is fine; the next day fills it */ }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  }
+
+  const { error } = await db.rpc('appstore_discovery_save', { p: { analytics, instances, ranks } });
+  if (error) throw error;
+  return { reports: instances.length, rows: instances.reduce((a, i) => a + i.rows.length, 0), ranks: ranks.length, waiting: analytics.waiting ?? 0, message: analytics.message };
+}
+
+/** Like all(), with a chosen key. */
+async function allAs(path: string, which: KeyName, maxPages = 10) {
+  const data: Json[] = [];
+  let next: string | undefined = path;
+  for (let i = 0; next && i < maxPages; i++) {
+    const page = await (await appleRes(next, which)).json();
+    data.push(...(page.data ?? []));
+    next = page.links?.next;
+  }
+  return { data };
+}
+
+/** A report segment: a gzipped tab-separated file behind a short-lived link. */
+async function download(url?: string) {
+  if (!url) return '';
+  const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`report file ${res.status}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+function parseReport(text: string, report: ReportKind): Json[] {
+  const lines = text.replace(/\r/g, '').split('\n').filter(Boolean);
+  if (lines.length < 2) return [];
+  const sep = lines[0].includes('\t') ? '\t' : ',';
+  const head = lines[0].split(sep).map((h) => h.trim().replace(/^"|"$/g, ''));
+  const col = (name: string) => head.indexOf(name);
+  const c = {
+    day: col('Date'), app: col('App Apple Identifier'), event: col('Event'), page: col('Page Type'), source: col('Source Type'),
+    info: col('Source Info'), campaign: col('Campaign'), engagement: col('Engagement Type'), dl: col('Download Type'),
+    territory: col('Territory'), counts: col('Counts'), uniques: col('Unique Counts'),
+  };
+  const get = (f: string[], i: number) => (i < 0 ? '' : (f[i] ?? '').trim().replace(/^"|"$/g, ''));
+  return lines.slice(1).map((line) => line.split(sep)).filter((f) => c.app < 0 || get(f, c.app) === APP_ID).map((f) => ({
+    day: get(f, c.day).slice(0, 10), event: get(f, c.event), page_type: get(f, c.page), source_type: get(f, c.source),
+    source_info: get(f, c.info), campaign: get(f, c.campaign), engagement: report === 'downloads' ? get(f, c.dl) : get(f, c.engagement),
+    territory: get(f, c.territory), counts: Number(get(f, c.counts)) || 0, uniques: c.uniques < 0 ? null : Number(get(f, c.uniques)) || 0,
+  }));
+}
+
 // ---------- Entry ----------
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(req) });
@@ -360,9 +542,16 @@ Deno.serve(async (req) => {
     const error = r.errors.map((e) => `${e.step}: ${e.message}`).join('; ');
     const { error: saveError } = await db.rpc('appstore_save', { p_run: begin.run, p: { ...r, calls, error } });
     if (saveError) throw saveError;
+    let discovery: Json;
+    try {
+      const { data: dBegin } = await db.rpc('appstore_discovery_begin');
+      discovery = await discover(dBegin ?? {});
+    } catch (e) {
+      discovery = { message: e instanceof Error ? e.message : String(e) };
+    }
     return reply(req, 200, {
       ok: r.ok, configured: true, calls, points: r.points.length, feedback: r.feedback.length,
-      reviews: r.reviews?.length ?? 0, sales_days: new Set(r.sales.map((x) => x.day)).size, errors: r.errors,
+      reviews: r.reviews?.length ?? 0, sales_days: new Set(r.sales.map((x) => x.day)).size, errors: r.errors, discovery,
     });
   } catch (e) {
     const message = e instanceof AppleError && (e.status === 401 || e.status === 403)
