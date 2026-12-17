@@ -352,11 +352,14 @@ const REPORTS: { re: RegExp; report: 'engagement' | 'downloads' }[] = [
 ];
 // What people might type to find a sleep sounds app, checked once a day in the US store. This search
 // has no spelling correction, but an iPhone turns "sleep moore" into "sleep more" (seen 2026-12-16),
-// so "sleep more" is what a person typing our name really gets.
+// so "sleep more" is what a person typing our name really gets. First the searches the 1.0.2 store
+// text aims at (weak competition, see docs/STORE_LISTING.md in the app repo), then the big ones.
 const KEYWORDS = [
-  'sleep more', 'sleep moore', 'sleep sounds', 'rain sounds', 'white noise', 'brown noise', 'pink noise', 'ocean sounds', 'sleep sounds app',
-  'nature sounds', 'fan noise', 'thunder sounds', 'fireplace sounds', 'sleep stories', 'sleep meditation', 'bedtime stories',
-  'sound mixer', 'relaxing sounds', 'insomnia',
+  'sleep more', 'sleep moore',
+  'thunder sounds', 'train sounds', 'green noise', 'ocean waves', 'bedtime stories', 'fireplace sounds', 'wind sounds',
+  'snow sounds', 'cricket sounds', 'fan sounds', 'thunderstorm sounds', 'cozy sounds',
+  'sleep sounds', 'rain sounds', 'white noise', 'brown noise', 'pink noise', 'ocean sounds', 'nature sounds', 'fan noise',
+  'sleep stories', 'sleep meditation', 'relaxing sounds',
 ];
 const DISCOVERY_BUDGET_MS = 45000; // the scheduler waits 120 s in all
 type ReportKind = 'engagement' | 'downloads';
