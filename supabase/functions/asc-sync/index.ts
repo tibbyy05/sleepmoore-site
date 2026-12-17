@@ -350,9 +350,11 @@ const REPORTS: { re: RegExp; report: 'engagement' | 'downloads' }[] = [
   { re: /^App Store Discovery and Engagement (Standard|Detailed)$/i, report: 'engagement' },
   { re: /^App (Store )?Downloads (Standard|Detailed)$/i, report: 'downloads' },
 ];
-// What people might type to find a sleep sounds app, checked once a day in the US store.
+// What people might type to find a sleep sounds app, checked once a day in the US store. This search
+// has no spelling correction, but an iPhone turns "sleep moore" into "sleep more" (seen 2026-12-16),
+// so "sleep more" is what a person typing our name really gets.
 const KEYWORDS = [
-  'sleep moore', 'sleep sounds', 'rain sounds', 'white noise', 'brown noise', 'pink noise', 'ocean sounds', 'sleep sounds app',
+  'sleep more', 'sleep moore', 'sleep sounds', 'rain sounds', 'white noise', 'brown noise', 'pink noise', 'ocean sounds', 'sleep sounds app',
   'nature sounds', 'fan noise', 'thunder sounds', 'fireplace sounds', 'sleep stories', 'sleep meditation', 'bedtime stories',
   'sound mixer', 'relaxing sounds', 'insomnia',
 ];

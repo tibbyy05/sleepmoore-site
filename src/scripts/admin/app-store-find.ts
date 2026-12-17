@@ -110,7 +110,7 @@ function ranksHtml(ctx: Ctx, d: Discovery) {
     <p class="find-verdict">${found.length ? `Sleep Moore shows up for <b>${int(found.length)} of ${int(d.ranks.length)}</b> searches.` : `Sleep Moore is not in the top 200 for any of these ${int(d.ranks.length)} searches yet.`}</p>
     <div class="find-ranks">${d.ranks.map((r) => `
       <div class="find-rank${r.rank == null ? ' none' : ''}">
-        <span class="kw">${esc(r.keyword)}</span>
+        <span class="kw">${esc(r.keyword)}${r.keyword === 'sleep moore' ? ' <span class="faint">(only if they tap “Search for Sleep moore instead”)</span>' : r.keyword === 'sleep more' ? ' <span class="faint">(what an iPhone shows for “Sleep Moore”)</span>' : ''}</span>
         <span class="rk num">${r.rank == null ? 'not in top 200' : `#${int(r.rank)}`}</span>
         <span class="mv">${move(r)}</span>
         <span class="who faint" title="${esc(r.top.join(', '))}">#1 ${esc(r.top[0] ?? '—')}</span>
