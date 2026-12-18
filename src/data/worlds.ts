@@ -343,10 +343,15 @@ export const SOUND_MIXES_BY_ID: Record<string, SoundMix> = Object.fromEntries(SO
 export type Mix = { id: string; name: string; layers: [SoundId, number][] };
 /** The home page's Build your scene: every sound starts silent; placing a thing turns its sound up. */
 export const SCENE_MIX: Mix = { id: 'my-scene', name: 'Your scene', layers: [['fire', 0], ['rain', 0], ['stream', 0], ['night', 0], ['wind', 0]] };
-export const MIXES_BY_ID: Record<string, Mix> = { ...WORLDS_BY_ID, ...SOUND_MIXES_BY_ID, ...STORIES_BY_ID, ...MEDITATIONS_BY_ID, [SCENE_MIX.id]: SCENE_MIX };
+/**
+ * A mix shared from the app (/mix/?shared=rain:75,fire:70&w=...&n=...). Its layers and name are
+ * filled in the browser from the link (src/pages/mix.astro); `href` takes the dock back to that link.
+ */
+export const SHARED_MIX: Mix & { href: string } = { id: 'shared-mix', name: 'A shared mix', layers: [], href: '/mix/' };
+export const MIXES_BY_ID: Record<string, Mix> = { ...WORLDS_BY_ID, ...SOUND_MIXES_BY_ID, ...STORIES_BY_ID, ...MEDITATIONS_BY_ID, [SCENE_MIX.id]: SCENE_MIX, [SHARED_MIX.id]: SHARED_MIX };
 /** The page that belongs to a mix: the dock links back to it. */
 export const mixHref = (id: string) =>
-  id === SCENE_MIX.id ? '/#mix' : id in STORIES_BY_ID ? `/stories/${id}/` : id in MEDITATIONS_BY_ID ? `/meditations/${id}/` : id in SOUND_MIXES_BY_ID ? `/sounds/${SOUND_MIXES_BY_ID[id].slug}/` : `/worlds/${id}/`;
+  id === SCENE_MIX.id ? '/#mix' : id === SHARED_MIX.id ? SHARED_MIX.href : id in STORIES_BY_ID ? `/stories/${id}/` : id in MEDITATIONS_BY_ID ? `/meditations/${id}/` : id in SOUND_MIXES_BY_ID ? `/sounds/${SOUND_MIXES_BY_ID[id].slug}/` : `/worlds/${id}/`;
 /** Stories and meditations are guided: a voice that plays once over a bed, then the mix ends. */
 export const guidedKind = (id: string): 'story' | 'meditation' | null => (id in STORIES_BY_ID ? 'story' : id in MEDITATIONS_BY_ID ? 'meditation' : null);
 export const isStory = (id: string) => guidedKind(id) !== null;

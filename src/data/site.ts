@@ -4,6 +4,8 @@ export const SITE = 'https://sleepmoore.app';
 export const EMAIL = 'hello@sleepmoore.app';
 /** Sleep Moore on the App Store (released 2026-11-24). */
 export const APP_STORE_URL = 'https://apps.apple.com/app/id6837736590';
+/** The App Store link on a shared mix page (/mix/): `ct=share` shows these installs as their own campaign in App Store Connect. */
+export const APP_STORE_SHARE_URL = 'https://apps.apple.com/app/apple-store/id6837736590?ct=share&mt=8';
 
 export type Link = { href: string; label: string };
 

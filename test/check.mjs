@@ -18,7 +18,7 @@ const fail = (m) => failures.push(m);
 const exists = (p) => existsSync(join(root, p));
 
 function resolveLocal(href, fromPage) {
-  if (/^(https?:|mailto:|#|data:)/.test(href)) return null;
+  if (/^([a-z][a-z0-9+.-]*:|#)/.test(href)) return null; // other sites, mailto:, data:, the app's mooresleep:
   const clean = href.split('#')[0].split('?')[0];
   if (!clean) return null;
   let p = clean.startsWith('/') ? clean.slice(1) : join(dirname(fromPage), clean);
@@ -94,10 +94,12 @@ for (const m of css.matchAll(/url\(["']?(\/[^"')]+)/g)) {
 // Search engines: robots.txt points at the sitemap, and the sitemap lists the real pages only.
 if (!exists('robots.txt') || !/Sitemap: https:\/\/sleepmoore\.app\/sitemap-index\.xml/.test(readFileSync(join(root, 'robots.txt'), 'utf8'))) fail('robots.txt missing or has no sitemap line');
 const sitemapXml = exists('sitemap-0.xml') ? readFileSync(join(root, 'sitemap-0.xml'), 'utf8') : '';
-for (const url of pages.filter((p) => !p.startsWith('lab/') && !p.startsWith('admin/')).map((p) => `https://sleepmoore.app/${p.replace(/index\.html$/, '')}`)) {
+for (const url of pages.filter((p) => !p.startsWith('lab/') && !p.startsWith('admin/') && !p.startsWith('mix/')).map((p) => `https://sleepmoore.app/${p.replace(/index\.html$/, '')}`)) {
   if (!sitemapXml.includes(`<loc>${url}</loc>`)) fail(`sitemap is missing ${url}`);
 }
 if (sitemapXml.includes('/lab/')) fail('sitemap lists the unlisted motion lab');
+if (sitemapXml.includes('/mix/')) fail('sitemap lists the personal shared-mix page');
+if (exists('mix/index.html') && !/<meta name="robots" content="noindex/.test(readFileSync(join(root, 'mix/index.html'), 'utf8'))) fail('mix/index.html: shared mix links must be noindex');
 
 if (failures.length) {
   console.error(`\n${failures.length} problem(s):\n- ` + failures.join('\n- '));

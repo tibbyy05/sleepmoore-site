@@ -1,0 +1,254 @@
+---
+// /mix/: a sound mix shared from the app, for friends who do not have it yet. The link carries the
+// mix (?shared=rain:75,fire:70&w=rainy-cabin&n=My%20cabin, made by the app's src/audio/share.ts);
+// the page reads it in the browser, shows the world and the levels, plays what the website has,
+// and is one tap from the App Store, or from the app when it is installed. Personal links: noindex.
+import { getImage } from 'astro:assets';
+import Icon from '../components/Icon.astro';
+import PlayIcons from '../components/PlayIcons.astro';
+import { APP_ONLY_WORLDS, APP_SOUNDS } from '../data/app-sounds';
+import { SCENE_COLORS, SCENES } from '../data/scenes';
+import { APP_STORE_SHARE_URL, SITE } from '../data/site';
+import { WORLDS } from '../data/worlds';
+import Base from '../layouts/Base.astro';
+
+const title = 'A sleep mix on Sleep Moore';
+const description = 'A friend shared a sleep sound mix from Sleep Moore. Press play to hear it in your browser, then keep it playing all night in the free iPhone app.';
+const og = await getImage({ src: SCENES['rainy-cabin'], width: 1200, height: 630, fit: 'cover', format: 'jpg' });
+const ogUrl = new URL(og.src, SITE).href;
+
+// Every picture the link can ask for, as srcsets the page script picks from before first paint.
+const WIDTHS = [828, 1280, 1920, 2560];
+const worlds: Record<string, { name: string; focus: string }> = {
+  ...Object.fromEntries(WORLDS.map((w) => [w.id, { name: w.name, focus: w.focus }])),
+  ...APP_ONLY_WORLDS,
+};
+const art: Record<string, { color: string; focus: string; avif: string; webp: string; src: string; thumb: string }> = {};
+for (const [id, w] of Object.entries(worlds)) {
+  const src = SCENES[id];
+  if (!src) continue;
+  const widths = WIDTHS.filter((x) => x <= src.width);
+  const [avif, webp, thumb] = await Promise.all([
+    getImage({ src, widths, format: 'avif' }),
+    getImage({ src, widths, format: 'webp' }),
+    getImage({ src, width: 112, height: 112, fit: 'cover', format: 'webp' }),
+  ]);
+  art[id] = { color: SCENE_COLORS[id] ?? '#171c27', focus: w.focus, avif: avif.srcSet.attribute, webp: webp.srcSet.attribute, src: webp.src, thumb: thumb.src };
+}
+const sounds = Object.fromEntries(Object.entries(APP_SOUNDS).map(([id, s]) => [id, [s.name, s.icon, s.site ?? '']]));
+const names = Object.fromEntries(Object.entries(worlds).map(([id, w]) => [id, w.name]));
+const fallback = art['rainy-cabin'];
+
+const ADDS = [
+  { icon: 'lock', title: 'Plays with the screen off', text: 'Lock your phone and the mix keeps going, with play and pause on the lock screen.' },
+  { icon: 'timer', title: 'Fades as you fall asleep', text: 'Pick fifteen minutes or all night. The sharper sounds drift out first, then the rest softens away.' },
+  { icon: 'sliders', title: 'Make it yours', text: 'Move any fader, swap a sound for one of forty recordings, and save the mix to come back to.' },
+  { icon: 'moon', title: 'Wakes you gently', text: 'Set the time you need to be up, and the morning arrives slowly instead of all at once.' },
+];
+const apple = 'M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.2 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.9-1.1-2.9-4.2zM13.9 5.3c.7-.9 1.2-2 1-3.3-1 0-2.2.7-2.9 1.6-.6.7-1.2 1.9-1.1 3.1 1.1.1 2.3-.6 3-1.4z';
+---
+<Base title={title} description={description} fullBleed image={ogUrl} imageAlt="A lit wooden cabin on a pine island in a mountain lake, on a rainy night" socialDescription="Press play to hear it in your browser, then keep it all night in the free Sleep Moore app.">
+  <meta slot="meta" name="robots" content="noindex">
+
+  <div data-mix-page>
+    <section class="world-hero mix-hero" aria-labelledby="mix-title" data-mix>
+      <div class="world-art" aria-hidden="true" data-mix-art>
+        <noscript><img src={fallback.src} srcset={fallback.webp} sizes="(max-aspect-ratio: 16/9) 178vh, 100vw" alt="" style={`background-color:${fallback.color};object-position:${fallback.focus}`}></noscript>
+      </div>
+      <div class="wrap world-copy mix-grid">
+        <div class="mix-main">
+          <p class="cap" data-mix-cap>A sleep mix, shared with you</p>
+          <h1 id="mix-title" data-mix-name>A shared sleep mix</h1>
+          <p class="world-line" data-mix-line>Made in the Sleep Moore app. Press play to hear it here.</p>
+          <div class="mix-player" data-dock-hide>
+            <button class="play-pill mix-play" type="button" data-play-world="shared-mix" aria-pressed="false">
+              <PlayIcons />
+              <span data-label data-idle="Play this mix">Play this mix</span>
+            </button>
+            <p class="mix-state" data-mix-state aria-live="polite">Plays in your browser. Sound on.</p>
+          </div>
+          <ul class="mix-levels" role="list" aria-label="Sounds in this mix" data-mix-levels></ul>
+          <div class="mix-lost">
+            <a class="play-pill" href="/#worlds">Explore the worlds</a>
+            <a class="back-link" href="/"><Icon name="arrow-left" /> Home</a>
+          </div>
+        </div>
+
+        <aside class="mix-get" aria-labelledby="mix-get-title">
+          <h2 id="mix-get-title" data-mix-get-title>Keep it playing <em>all night</em>.</h2>
+          <p class="mix-get-lede" data-mix-get-lede>Sleep Moore is free on iPhone. No account, no ads. The mix opens in the app with one tap.</p>
+          <div class="beta">
+            <a class="beta-go" href={APP_STORE_SHARE_URL} data-track="App Store (shared mix)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={apple}/></svg>
+              <span><small>On the App Store</small><b>Get Sleep Moore, free</b></span>
+            </a>
+            <figure class="beta-qr">
+              <img src="/img/app-qr.svg" width="132" height="132" loading="lazy" decoding="async" alt="QR code that opens Sleep Moore on the App Store">
+              <figcaption><b>Scan with your iPhone camera</b><span>Get Sleep Moore, free.</span><a href={APP_STORE_SHARE_URL} data-track="App Store link (shared mix, desktop)">Or open the App Store page</a></figcaption>
+            </figure>
+          </div>
+          <p class="mix-open" data-mix-open-row hidden>Already have the app? <a href="mooresleep://explore" data-mix-open data-track="Open shared mix in the app">Open this mix</a></p>
+        </aside>
+      </div>
+      {/* Reads the link before first paint: name, levels, picture and the app link. Untrusted text only ever goes in as textContent. */}
+      <script is:inline define:vars={{ sounds, names, art }}>
+        (function () {
+          var sec = document.querySelector('[data-mix]');
+          if (!sec) return;
+          var own = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+          var q = new URLSearchParams(location.search);
+          var shared = q.get('shared') || '';
+          var rows = [], seen = {};
+          shared.split(',').slice(0, 24).forEach(function (part) {
+            var bits = part.split(':'), id = (bits[0] || '').trim(), pct = (bits[1] || '').trim();
+            if (!pct || !own(sounds, id) || own(seen, id)) return;
+            var v = Number(pct);
+            if (!isFinite(v)) return;
+            seen[id] = 1;
+            rows.push({ id: id, level: Math.round(Math.min(100, Math.max(0, v))) });
+          });
+          var on = rows.filter(function (r) { return r.level > 0; });
+          var wid = q.get('w') || '';
+          var world = own(names, wid) ? wid : '';
+          var clean = Array.from((q.get('n') || '').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim()).slice(0, 40).join('');
+          var name = clean || (world ? names[world] : '') || 'A shared sleep mix';
+          var $ = function (s) { return sec.querySelector(s); };
+
+          // The picture: the world the mix was made in, else a scene that fits its loudest sound.
+          var FITS = { rain: 'rainy-cabin', fire: 'rainy-cabin', 'heavy-rain': 'rainfall-sanctuary', 'rain-storm': 'rainfall-sanctuary', thunder: 'rainfall-sanctuary', ocean: 'ocean-hideaway', palms: 'ocean-hideaway', stream: 'temple-garden', chimes: 'temple-garden', snow: 'snowfall-lodge', wind: 'desert-camp', night: 'moonlit-cove', ferry: 'moonlit-cove' };
+          var loudest = on.slice().sort(function (a, b) { return b.level - a.level; })[0];
+          var scene = world && art[world] ? world : (loudest && own(FITS, loudest.id) ? FITS[loudest.id] : 'rainy-cabin');
+          var a = art[scene];
+          var make = function (tag, attrs) { var el = document.createElement(tag); for (var k in attrs) el.setAttribute(k, attrs[k]); return el; };
+          var SIZES = '(max-aspect-ratio: 16/9) 178vh, 100vw';
+          var pic = document.createElement('picture');
+          pic.appendChild(make('source', { type: 'image/avif', srcset: a.avif, sizes: SIZES }));
+          pic.appendChild(make('source', { type: 'image/webp', srcset: a.webp, sizes: SIZES }));
+          pic.appendChild(make('img', { src: a.src, alt: '', fetchpriority: 'high', decoding: 'async', style: 'background-color:' + a.color + ';object-position:' + a.focus }));
+          $('[data-mix-art]').prepend(pic);
+          sec.dataset.scene = scene;
+
+          if (!on.length) {
+            sec.classList.add('is-broken');
+            $('[data-mix-cap]').textContent = 'Shared from Sleep Moore';
+            $('[data-mix-name]').textContent = 'This mix link is incomplete';
+            $('[data-mix-line]').textContent = 'Part of the link went missing on the way. Ask your friend to send it again, or listen to one of our sound worlds while you wait.';
+            $('[data-mix-get-title]').innerHTML = 'Make your own <em>mix</em>.';
+            $('[data-mix-get-lede]').textContent = 'Sleep Moore is free on iPhone. No account, no ads. Mix forty real recordings your way and let it play all night.';
+            splitLetters($('[data-mix-name]'));
+            return;
+          }
+
+          var h1 = $('[data-mix-name]');
+          h1.textContent = name;
+          if (name.length > 18) h1.classList.add('is-long');
+          splitLetters(h1);
+          if (clean || world) document.title = name + ' · a sleep mix on Sleep Moore';
+
+          var list = on.map(function (r, i) { var n = sounds[r.id][0]; return i ? n.toLowerCase() : n; });
+          var joined = list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list[0];
+          $('[data-mix-line]').textContent = joined + (world && name !== names[world] ? ', mixed in ' + names[world] + '.' : ', mixed in the Sleep Moore app.');
+
+          var box = $('[data-mix-levels]'), playable = [];
+          on.forEach(function (r) {
+            var s = sounds[r.id], li = document.createElement('li');
+            if (s[2]) playable.push([s[2], r.level]); else li.className = 'is-app-only';
+            var NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), use = document.createElementNS(NS, 'use');
+            svg.setAttribute('class', 'icon'); svg.setAttribute('aria-hidden', 'true');
+            use.setAttribute('href', '#i-' + s[1]); svg.appendChild(use);
+            var bar = make('span', { class: 'mix-bar', 'aria-hidden': 'true' }), fill = document.createElement('i');
+            fill.style.width = r.level + '%'; bar.appendChild(fill);
+            var label = make('span', { class: 'mix-name' }); label.textContent = s[0];
+            var pct = make('span', { class: 'mix-pct' }); pct.textContent = s[2] ? r.level + '%' : 'In the app';
+            li.append(svg, label, bar, pct);
+            box.appendChild(li);
+          });
+          sec.dataset.layers = JSON.stringify(playable);
+          sec.dataset.name = name;
+          sec.dataset.thumb = a.thumb;
+          if (!playable.length) sec.classList.add('is-app-only');
+          var state = $('[data-mix-state]');
+          if (!playable.length) state.textContent = 'These sounds play in the app only.';
+          else if (playable.length < on.length) state.textContent = 'Plays ' + playable.length + ' of ' + on.length + ' sounds here. The app plays them all.';
+          sec.dataset.idle = state.textContent;
+
+          var open = new URLSearchParams({ shared: shared });
+          if (wid) open.set('w', wid);
+          if (q.get('n')) open.set('n', q.get('n'));
+          $('[data-mix-open]').setAttribute('href', 'mooresleep://explore?' + open.toString());
+          $('[data-mix-open-row]').hidden = false;
+        })();
+      </script>
+    </section>
+
+    <section class="world-app" aria-labelledby="app-title">
+      <div class="wrap app-grid">
+        <figure class="app-phone">
+          <img src="/img/app/explore-390.webp" srcset="/img/app/explore-390.webp 390w, /img/app/explore-780.webp 780w" sizes="(max-width: 760px) 220px, 300px" alt="The Explore screen in the Sleep Moore app: a sound world with its faders" width="390" height="844" loading="lazy" decoding="async">
+          <figcaption>The real app, Explore</figcaption>
+        </figure>
+        <div class="app-copy">
+          <h2 id="app-title">What the app <em>adds</em>.</h2>
+          <p class="app-lede">The same recordings, made for the night.</p>
+          <dl class="facts app-adds">
+            {ADDS.map((a) => (
+              <div><dt><Icon name={a.icon} />{a.title}</dt><dd>{a.text}</dd></div>
+            ))}
+          </dl>
+          <a class="beta-go mix-again" href={APP_STORE_SHARE_URL} data-track="App Store (shared mix, below)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={apple}/></svg>
+            <span><small>On the App Store</small><b>Get Sleep Moore, free</b></span>
+          </a>
+        </div>
+      </div>
+    </section>
+  </div>
+</Base>
+
+<script>
+  // Hands the mix the link described (read by the inline script above) to the sound engine.
+  import { SHARED_MIX, type SoundId } from '../data/worlds';
+  import * as engine from '../scripts/engine';
+
+  let off: (() => void) | null = null;
+  const fmt = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+  document.addEventListener('astro:before-swap', () => { off?.(); off = null; });
+  document.addEventListener('astro:page-load', () => {
+    const sec = document.querySelector<HTMLElement>('[data-mix]');
+    if (!sec || !sec.dataset.layers) return;
+    let layers: [SoundId, number][] = [];
+    try { layers = JSON.parse(sec.dataset.layers); } catch { return; }
+    const same = JSON.stringify(SHARED_MIX.layers) === JSON.stringify(layers);
+    // A different shared mix than the one still playing: stop that one first.
+    if (!same && engine.state.current === SHARED_MIX.id && engine.state.playing) engine.pause();
+    SHARED_MIX.layers = layers;
+    SHARED_MIX.name = sec.dataset.name || SHARED_MIX.name;
+    SHARED_MIX.href = location.pathname + location.search;
+    layers.forEach(([id, level]) => engine.setLevel(SHARED_MIX.id, id, level));
+    // The player dock shows the mix's world while it plays.
+    const dock = document.getElementById('dock');
+    if (dock && sec.dataset.thumb) {
+      try { dock.dataset.thumbs = JSON.stringify({ ...JSON.parse(dock.dataset.thumbs || '{}'), [SHARED_MIX.id]: sec.dataset.thumb }); } catch { /* keep the old thumbs */ }
+    }
+    if (engine.state.current === SHARED_MIX.id) document.querySelectorAll('[data-now]').forEach((el) => (el.textContent = SHARED_MIX.name));
+    if (!layers.length) return;
+    engine.select(SHARED_MIX.id);
+
+    const line = sec.querySelector<HTMLElement>('[data-mix-state]')!;
+    const idle = sec.dataset.idle || line.textContent || '';
+    const show = () => {
+      const { state } = engine;
+      const here = state.current === SHARED_MIX.id;
+      sec.classList.toggle('is-playing', here && state.playing);
+      if (here && state.problem) line.textContent = state.problem;
+      else if (here && state.busy) line.textContent = 'Loading the sounds';
+      else if (here && state.playing) { const left = engine.timeLeft(); line.textContent = left !== null ? 'Playing · fades out in ' + fmt(left) : 'Playing all night'; }
+      else line.textContent = idle;
+    };
+    off?.();
+    const unsub = engine.subscribe(show);
+    off = () => { unsub(); };
+    show();
+  });
+</script>
