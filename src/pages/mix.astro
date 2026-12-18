@@ -42,7 +42,7 @@ const fallback = art['rainy-cabin'];
 const ADDS = [
   { icon: 'lock', title: 'Plays with the screen off', text: 'Lock your phone and the mix keeps going, with play and pause on the lock screen.' },
   { icon: 'timer', title: 'Fades as you fall asleep', text: 'Pick fifteen minutes or all night. The sharper sounds drift out first, then the rest softens away.' },
-  { icon: 'sliders', title: 'Make it yours', text: 'Move any fader, swap a sound for one of forty recordings, and save the mix to come back to.' },
+  { icon: 'sliders', title: 'Make it yours', text: 'Move any fader, swap a sound for one of thirty recordings, and save the mix to come back to.' },
   { icon: 'moon', title: 'Wakes you gently', text: 'Set the time you need to be up, and the morning arrives slowly instead of all at once.' },
 ];
 const apple = 'M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.2 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9-.1 0-2.9-1.1-2.9-4.2zM13.9 5.3c.7-.9 1.2-2 1-3.3-1 0-2.2.7-2.9 1.6-.6.7-1.2 1.9-1.1 3.1 1.1.1 2.3-.6 3-1.4z';
@@ -134,7 +134,7 @@ const apple = 'M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.
             $('[data-mix-name]').textContent = 'This mix link is incomplete';
             $('[data-mix-line]').textContent = 'Part of the link went missing on the way. Ask your friend to send it again, or listen to one of our sound worlds while you wait.';
             $('[data-mix-get-title]').innerHTML = 'Make your own <em>mix</em>.';
-            $('[data-mix-get-lede]').textContent = 'Sleep Moore is free on iPhone. No account, no ads. Mix forty real recordings your way and let it play all night.';
+            $('[data-mix-get-lede]').textContent = 'Sleep Moore is free on iPhone. No account, no ads. Mix thirty real recordings your way and let it play all night.';
             splitLetters($('[data-mix-name]'));
             return;
           }
